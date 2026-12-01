@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read AGENTS.md for the required consensus debate review gate at the end of every development phase.
+Read AGENTS.md. Since 2026-12-01 no consensus review is required by default: verify changes with build, lint, tests and probes, and run a consensus review only when Branden asks.
 
 ## Do-calculus research fork (2026-10-11)
 

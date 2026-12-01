@@ -59,8 +59,8 @@ Live website: [DoSAT 1.0](https://fitelson.org/DoSAT/). The
 actual Z3 5.1.0 and successful live examples/cancellation.
 
 For local development, clone `https://github.com/fitelson/DoSAT.git`, use
-Node 26.11.1 and npm 12.2.0, then run
-`npx --yes npm@12.2.0 ci` and `npm run dev`. Open `/` on the
+Node 26.14.0 and npm 12.2.3, then run
+`npx --yes npm@12.2.3 ci` and `npm run dev`. Open `/` on the
 strict development port 5173. See [TOOLS.md](TOOLS.md) for the TypeScript 7
 compiler and separate compatible typed-lint toolchain.
 

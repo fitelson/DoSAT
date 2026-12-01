@@ -1,6 +1,16 @@
 # AGENTS.md
 
-## Development phase review gate
+## Default since 2026-12-01: no consensus review
+
+At Branden's request on 2026-12-01, DoSAT no longer requires a consensus debate
+by default. That covers dependency, toolchain and Z3 updates, the family release
+pipeline, and other changes. Instead, verify that the change works as intended:
+build, lint, unit tests, the DoSAT Chromium specs, and the built-package and live
+probes (causal SAT, exact evaluation, entailment, UNSAT). Run a consensus review
+only when Branden explicitly asks for one. The historical gate rules below
+describe how earlier phases were approved; they are not a standing requirement.
+
+## Development phase review gate (historical, before 2026-12-01)
 
 Before moving to the next development phase, run the **consensus debate skill**
 with its defaults: **Claude Opus 5.5 / xhigh** and **GPT-6.1 Sol / xhigh**.

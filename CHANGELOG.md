@@ -2,6 +2,19 @@
 
 > **Note:** This is a local build for deployment to fitelson.org.
 
+## 2026-12-01 — Toolchain refresh
+
+- Refreshed the exact-pinned build and test toolchain: Vite 8.4.0, Vitest 5.1.2,
+  Playwright 1.65.1, ESLint 10.16.0, jsdom 31.0.1, @types/node 26.6.11; the
+  separately locked lint tool now uses ESLint 10.16.0 and typescript-eslint 8.74.0
+  (TypeScript 6.0.3 API unchanged). TypeScript 7.0.2 is unchanged. Node pin 26.14.0,
+  npm pin 12.2.3.
+- Runtime dependencies are unchanged (z3-solver 5.4.1, engine 5.4.1.0).
+- Source, compiler, solver, semantics and limits are unchanged. Checks: build,
+  lint, 1,374 unit tests and 69 DoSAT Chromium tests pass; the built package
+  passes causal SAT, exact Pr(Y)=7/18, entailment and UNSAT probes; npm audit
+  reports zero vulnerabilities.
+
 ## 2026-10-13 — Larger compound conclusions
 
 - Raised the shared causal constraint/expression token limit from 512 to 2,048.
