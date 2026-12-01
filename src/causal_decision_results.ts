@@ -26,6 +26,9 @@ const formula = (render: () => Node, source: string): Node => {
   try { return render() } catch { return el('code', { class: 'decision-formula-source' }, source) }
 }
 
+/** Two spellings of one probability term, differing at most in spacing. */
+export const same_term = (first: string, second: string): boolean => first.replace(/\s+/g, '') === second.replace(/\s+/g, '')
+
 const assignment_key = (nodes: string[], row: DistributionRow): string => nodes.map(node => `${node}=${row.assignment[node] ? '1' : '0'}`).join(';')
 
 /** Compare corresponding assignments even if different regime rows are reordered. */
@@ -83,8 +86,10 @@ export const render_decision_witness = (witness: DecisionWitness, countermodel: 
       formula(() => render_causal_constraint(graph, conclusion), conclusion)),
     el('p', { class: 'decision-result-note' }, 'The witness fails this conclusion, including its required definedness conditions.'),
   ))
-  if (witness.queries.length) queries.append(value_table('decision-query-table', countermodel ? 'Witness probability term values' : 'Input probability values',
-    ['Probability', 'Exact value'], witness.queries.map(query => [
+  // A term used several times has one value; list it once.
+  const terms = witness.queries.filter((query, index, all) => all.findIndex(other => same_term(other.source, query.source)) === index)
+  if (terms.length) queries.append(value_table('decision-query-table', countermodel ? 'Witness probability term values' : 'Input probability values',
+    ['Probability', 'Exact value'], terms.map(query => [
       formula(() => render_causal_probability(graph, query.source), query.source),
       query.defined ? format_exact_value(query.value) : 'undefined (zero denominator)',
     ]),

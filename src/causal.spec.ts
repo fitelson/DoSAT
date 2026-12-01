@@ -309,14 +309,15 @@ describe('Boolean causal compilation', () => {
     expect(() => compile_causal_document(make_document(graph, [query(letter('Y'))], Array.from({ length: MAX_CAUSAL_PROBABILITIES + 1 }, () => eq(vbl('q0'), lit(0)))))).toThrow('At most 128 probability occurrences')
   })
 
-  test('bounds deeply nested input and exponential SMT power/equivalence output', () => {
+  test('bounds deeply nested input and exponential SMT power output; equivalences stay linear', () => {
     let sentence = val(true)
     for (let index = 0; index < 129; index++) sentence = not(sentence)
     expect(() => compile_causal_document(make_document(graph, [query(sentence)]))).toThrow('deeply nested')
     const enormous_power = power(power(vbl('x'), lit(1024)), lit(1024))
     expect(() => compile_causal_document(make_document(graph, [], [eq(enormous_power, lit(1))]))).toThrow('SMT expression that is too large')
+    // An equivalence is guarded once on each side, so nesting stays linear.
     let equivalence = eq(vbl('x'), lit(1))
-    for (let index = 0; index < 20; index++) equivalence = ciff(equivalence, eq(lit(1), lit(1)))
-    expect(() => compile_causal_document(make_document(graph, [], [equivalence]))).toThrow('SMT expression that is too large')
+    for (let index = 0; index < 60; index++) equivalence = ciff(equivalence, eq(lit(1), lit(1)))
+    expect(compile_causal_document(make_document(graph, [], [equivalence])).smtlib.length).toBeLessThan(4_000)
   })
 })

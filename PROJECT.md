@@ -109,7 +109,7 @@ A witness is one compatible model and need not be uniquely determined.
 Phase 1 does not include hidden shared causes, cyclic/non-Boolean models,
 cross-world counterfactuals, stochastic/propositional interventions, symbolic
 do-calculus rule derivations, or ID/IDC identification. Those require subsequent
-phase design and the same consensus review gate.
+phase design. (The consensus review gate ended on 2026-12-01; see AGENTS.md.)
 
 ## Implementation map
 
@@ -137,7 +137,8 @@ zero-support mechanisms, regularity, exact decimals/large rational witnesses,
 input/expansion limits, saved files, and stale input/cancellation handling.
 The original classical regression suite is retained. Final approval and counts are recorded in the phase checkpoint below.
 
-Required workflow for every phase: implement, verify, run the consensus debate
+Workflow required for every phase until 2026-12-01 (see AGENTS.md for the
+current rule): implement, verify, run the consensus debate
 skill with defaults (Opus 5.5 / xhigh and GPT-6.1 Sol / xhigh), resolve material
 findings, rerun affected checks, obtain consensus recheck, then record an explicit
 phase PASS before proceeding. Debates review the current phase changes and their

@@ -125,14 +125,14 @@ describe('returned causal model evaluation panel', () => {
     expect(busyChange.mock.calls).toEqual([[true], [false]])
   })
 
-  test('keeps exact algebraic root notation without approximating it', async () => {
+  test('shows an algebraic root exactly, with a marked approximation', async () => {
     const exact = '(root-obj (+ (^ x 2) (- 2)) 2)'
     show()
     change('a')
     evaluator.mockResolvedValue(value(exact))
     run()
     await flush()
-    expect(node('model-evaluate-result').textContent).toContain(exact)
+    expect(node('model-evaluate-result').textContent).toContain('Exact value in this model: √2 ≈ 1.414214')
   })
 
   test.each([true, false])('labels constraint truth %s only as truth in this model', async truth => {

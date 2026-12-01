@@ -30,7 +30,9 @@ describe('single causal evaluation syntax', () => {
     ['Pr(Y) = and', /cannot name a real variable/],
     ['Pr(Y)^(1/2) > 0', /requires an integer literal exponent/],
     ['x^1025', /Exponent magnitude must be at most 1024/],
-    ['Pr(Y) >', /Invalid constraint: At column/],
+    ['Pr(Y) >', /^Syntax error at column 8: the expression is incomplete\.$/],
+    ['  Pr(Y | X ∧ Y) + 1', /^Invalid conditioning event: syntax error at column 12, before "∧ Y\) \+ 1"\.$/],
+    ['x +* 2', /^Syntax error at column 4, before "\* 2"\.$/],
     ['Pr(Q) > 0', /Q is not declared/],
   ])('says why %s is refused', (source, reason) => {
     expect(() => parse_causal_evaluation('X -> Y', source)).toThrow(reason)

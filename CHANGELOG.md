@@ -2,6 +2,54 @@
 
 > **Note:** This is a local build for deployment to fitelson.org.
 
+## 2026-12-01 — DoSAT code-review fixes
+
+A full review of the decision page found no wrong verdict. It was checked with
+4,000 random problems against an independent implementation of the semantics, a
+plain encoding solved by the native Z3 binary and a grid search; with 65 fully
+specified models on 5 to 7 variable graphs; and with 600 unparenthesized inputs.
+These are the fixes for what it did find.
+
+Decision page
+- An irrational value is shown readably: a root of a quadratic as a radical
+  (`√2/2 ≈ 0.707107`, `(-1 + √5)/2 ≈ 0.618034`), any other as a numbered root of
+  its polynomial (`root 1 of 2x^5 - 1 ≈ 0.870551`), each with a decimal rounded
+  to six places. It used to be Z3's `(root-obj ...)` text. Values are still
+  stored and evaluated exactly; only their display changed.
+- A syntax error gives its position in the row as typed, and says what follows
+  it. The position used to refer to an internal rewritten line (`Pr(X) = `
+  reported column 17), followed by the parser's raw list of expected tokens.
+  Errors inside `Pr(...)` are located in the row too. Evaluate model no longer
+  prefixes its messages with "Constraint line 1:".
+- An error about the whole problem names the row the page shows (`Premise 44:`,
+  `Constraint 45:`, `Conclusion:`). Blank and comment rows used not to count.
+- `<->` is guarded once on each side, as in PrSAT 3.0, not written as two
+  conditionals that copy both sides. A chain of `<->` no longer doubles in size
+  at every step, so a long chain is accepted (about sixteen was the limit), and
+  one random problem that took over a minute now solves at once. Solver input is
+  byte-identical for every compared input without `<->` (2,343 random problems
+  and the seven examples); with `<->` it is the same or smaller.
+- A problem reported as ready is one Run accepts: the size limits are checked
+  while typing, and their message appears with Run disabled. `(x^1024)^1024 = 1`
+  used to be reported ready and then fail on Run.
+- A probability term used several times is listed once in the result tables.
+- Changing the time limit keeps the result on screen. It applies to the next run.
+- Pasting several lines into a row gives each line a row of its own.
+
+Hosting
+- The Z3 engine files are requested under a hash of their contents
+  (`z3-built.js?v=...`), and only those requests are cacheable for good. The
+  server never answers a revalidation with "not modified", so every visit used
+  to download all 39 MB again. A repeat visit now downloads neither file.
+- Text and WebAssembly are compressed in transit: the first visit downloads
+  about 9 MB, not 39 MB.
+- The long-cache rule now matches this app's hashed bundles (`dosat-*.js`); it
+  matched only `index-*`.
+
+Left as they are: the batch draft still clears a result while it is unapplied
+(deliberate, and tested); a division by a probability ratio can still be slow
+for the solver; capitalised real-variable names are still refused.
+
 ## 2026-12-01 — December 2026 code-review fixes
 
 The fixes found by the December 2026 review of classical PrSAT 3.0, brought to

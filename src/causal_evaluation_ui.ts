@@ -1,6 +1,7 @@
 import type { ModelEvaluationResult } from './causal_model_evaluator'
 import { format_exact_value } from './causal_format'
 import { render_causal_evaluation, render_causal_probability } from './causal_to_html'
+import { same_term } from './causal_decision_results'
 import { el, tel } from './el'
 import { create_decision_editor } from './causal_decision_editor'
 import { CAUSAL_LIMITS } from './causal_syntax'
@@ -111,7 +112,8 @@ export const create_model_evaluation_panel = (onBusyChange: (busy: boolean) => v
     refreshControls()
     onBusyChange(value)
   }
-  const showProbabilities = (target: HTMLElement, values: Extract<ModelEvaluationResult, { status: 'value' | 'undefined' }>['probabilities']): void => {
+  const showProbabilities = (target: HTMLElement, all: Extract<ModelEvaluationResult, { status: 'value' | 'undefined' }>['probabilities']): void => {
+    const values = all.filter((value, index) => all.findIndex(other => same_term(other.source, value.source)) === index)
     if (!values.length) return
     const table = tel(target === output ? 'model-evaluate-probabilities' : `${target.dataset.testid}-probabilities`, 'table', { class: 'causal-table' },
       el('caption', {}, 'Probability term values in this model'),

@@ -163,6 +163,29 @@ export const create_decision_editor = (onChange: () => void, mode: 'premises' | 
         focusRow(previous, cursor)
       }
     })
+    // A single-line field would join pasted lines into one row. Give each
+    // pasted line a row of its own, as Enter does.
+    input.addEventListener('paste', event => {
+      const pasted = event.clipboardData?.getData('text/plain') ?? ''
+      if (!/[\r\n]/.test(pasted)) return
+      event.preventDefault()
+      const lines = pasted.replace(/\r\n?/g, '\n').split('\n')
+      if (lines[lines.length - 1] === '') lines.pop()
+      if (lines.length === 0) return
+      const index = rows.indexOf(row)
+      const start = input.selectionStart ?? row.value.length, end = input.selectionEnd ?? start
+      const after = row.value.slice(end)
+      const added = lines.slice(1).map(makeRow)
+      const last = added[added.length - 1] ?? row
+      mutate(() => {
+        row.value = row.value.slice(0, start) + lines[0]
+        last.value += after
+        row.input.value = row.value
+        last.input.value = last.value
+        rows.splice(index + 1, 0, ...added)
+      }, true)
+      focusRow(last, last.value.length - after.length)
+    })
     remove.addEventListener('click', () => {
       const index = rows.indexOf(row)
       if (rows.length === 1) return

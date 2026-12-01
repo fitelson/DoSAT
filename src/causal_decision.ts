@@ -60,9 +60,9 @@ const freeze_metadata = (value: unknown, visited = new Set<object>()): void => {
 export const is_compiled_decision_problem = (value: unknown): value is CompiledDecisionProblem =>
   typeof value === 'object' && value !== null && compiled_problems.has(value as CompiledDecisionProblem)
 
+/** The rows that hold a constraint, as typed: blank and comment-only rows are skipped. */
 const constraint_lines = (source: string): string[] => source.split(/\r?\n/)
-  .map(line => line.split('#', 1)[0].trim())
-  .filter(line => line.length !== 0)
+  .filter(line => line.split('#', 1)[0].trim().length !== 0)
 
 /** Validate and parse jointly, preserving one query namespace in both parts. */
 export const parse_decision_input = (input: DecisionProblemInput): ParsedDecisionInput => {
@@ -94,7 +94,9 @@ export const parse_decision_input = (input: DecisionProblemInput): ParsedDecisio
   if (task === 'satisfiability' && conclusions.length !== 0) {
     throw new Error('A satisfiability problem has premises only; omit the conclusion.')
   }
-  const document = parse_causal_document(graph, [...premises, ...conclusions].join('\n'))
+  // The premises keep their blank and comment rows, so that a constraint's line
+  // number is the number of its row. The conclusion follows on a row of its own.
+  const document = parse_causal_document(graph, conclusions.length === 0 ? premiseText : `${premiseText}\n${conclusions[0]}`)
   return { task, regular, document, premiseCount: premises.length }
 }
 

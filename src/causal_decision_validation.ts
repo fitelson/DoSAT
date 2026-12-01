@@ -1,4 +1,4 @@
-import { parse_decision_input, type DecisionProblemInput } from './causal_decision'
+import { compile_decision_problem, parse_decision_input, type DecisionProblemInput } from './causal_decision'
 import { parse_causal_document, parse_causal_graph } from './causal_syntax'
 
 export interface DecisionValidation {
@@ -30,8 +30,17 @@ export const validate_decision_fields = (input: DecisionProblemInput): DecisionV
     catch (error) { result.conclusionError = clean(error) }
   }
   if (!result.premiseErrors.size && !result.conclusionError) {
-    try { parse_decision_input(input); result.valid = true }
-    catch (error) { result.problemError = message(error) }
+    // Compiling applies the size limits as well, so a problem reported as
+    // ready is one that Run accepts.
+    try { compile_decision_problem(input); result.valid = true }
+    catch (error) { result.problemError = in_row(input, message(error)) }
   }
   return result
 }
+
+/** Name the row of a whole-problem error the way the page labels its rows. */
+const in_row = (input: DecisionProblemInput, text: string): string => text.replace(/^Constraint line (\d+):/, (_, line: string) => {
+  const entailment = input.task === 'entailment'
+  if (entailment && Number(line) > input.premises.split(/\r?\n/).length) return 'Conclusion:'
+  return `${entailment ? 'Premise' : 'Constraint'} ${line}:`
+})

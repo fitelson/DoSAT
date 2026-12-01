@@ -139,7 +139,8 @@ A link to PrSAT running locally will appear in your terminal.
 The [scoped consensus recheck](reviews/phase1_recheck_consensus.md) passed after
 query-token and timeout fixes. Latest checks:748 active unit tests pass;32 browser
 tests pass on the identical runtime;lint,TypeScript and build pass. Read PROJECT.md
-for scope and qualifications. Later phases require the same consensus review gate.
+for scope and qualifications. Later phases required the same consensus review
+gate until 2026-12-01; see AGENTS.md for the current rule.
 
 ## Phase 2 complete
 

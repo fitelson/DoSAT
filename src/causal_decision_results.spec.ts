@@ -103,6 +103,20 @@ describe('exact decision witness display', () => {
     ])
   })
 
+  test('lists a probability term used several times once', () => {
+    const snapshot = witness()
+    snapshot.queries = [
+      { source: 'Pr(Y | do(X))', defined: true, value: '(/ 1.0 2.0)' },
+      { source: 'Pr(Y)', defined: true, value: '(/ 3.0 8.0)' },
+      { source: 'Pr(Y|do(X))', defined: true, value: '(/ 1.0 2.0)' },
+      { source: 'Pr(Y | X & ~X)', defined: false },
+      { source: 'Pr(Y)', defined: true, value: '(/ 3.0 8.0)' },
+      { source: 'Pr(Y | X & ~X)', defined: false },
+    ]
+    const terms = rows(table(render_decision_witness(snapshot, false, 'X -> Y', ''), 'decision-query-table'))
+    expect(terms.map(row => row[1])).toEqual(['1/2', '3/8', 'undefined (zero denominator)'])
+  })
+
   test('keeps free real assignments visible while allowing mechanism details to collapse', () => {
     const snapshot = witness()
     snapshot.freeParameters = [
@@ -112,7 +126,7 @@ describe('exact decision witness display', () => {
     const output = render_decision_witness(snapshot, false, 'X -> Y', '')
     const assignments = table(output, 'decision-real-table')
     expect(assignments.closest('details')).toBeNull()
-    expect(rows(assignments)).toEqual([['a', '-1/3'], ['b', '(root-obj (+ (^ x 2) (- 2)) 2)']])
+    expect(rows(assignments)).toEqual([['a', '-1/3'], ['b', '√2 ≈ 1.414214']])
     const mechanisms = table(output, 'decision-mechanism-table')
     expect(mechanisms.closest('details')?.open).toBe(false)
     expect(rows(mechanisms)).toEqual([['X', 'none', '1/2'], ['Y', 'X=⊤', '1/2'], ['Y', 'X=⊥', '1/4']])

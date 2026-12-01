@@ -5,7 +5,7 @@ import {
   constraint_builder,
   constraint_to_smtlib,
   free_real_variables_in_constraint_or_real_expr,
-  guard_div0_conditions_in_causal_constraint,
+  guard_div0_conditions_in_constraint,
   letter_string,
   real_expr_builder,
   recursively_evaluate_sentence,
@@ -166,7 +166,7 @@ const check_expanded_size = (constraints: Constraint[]): void => {
       result += Math.abs(exponent) * cost(ast.base)
     }
     if (result > MAX_EXPANDED_SMT_UNITS) {
-      throw new Error('Causal constraints expand to an SMT expression that is too large; simplify nested powers or Boolean equivalences.')
+      throw new Error('Causal constraints expand to an SMT expression that is too large; simplify nested powers.')
     }
     costs.set(ast, result)
     return result
@@ -299,7 +299,7 @@ export const compile_causal_document = (document: CausalDocument, options: { reg
     : [gte(expression, lit(0)), lte(expression, lit(1))])
   // Guard after full substitution. A global denominator guard would incorrectly
   // rule out a satisfied disjunction whose other branch has undefined probability.
-  const constraints = [...bounds, ...document.constraints.map(constraint => guard_div0_conditions_in_causal_constraint(translate_constraint(constraint)))]
+  const constraints = [...bounds, ...document.constraints.map(constraint => guard_div0_conditions_in_constraint(translate_constraint(constraint)))]
   check_expanded_size(constraints)
   const variables = [...mechanisms.map(mechanism => mechanism.parameter), ...free]
   const lines: S[] = [

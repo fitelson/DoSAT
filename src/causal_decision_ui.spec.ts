@@ -338,6 +338,24 @@ describe('decision interface', () => {
     expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
   })
 
+  test('changing the time limit keeps a result on screen; changing the problem clears it', async () => {
+    node<HTMLButtonElement>('decision-run').click(); await flush()
+    const shown = node('decision-results').textContent
+    expect(shown).not.toBe('')
+    checked('decision-mode', true); change('decision-seconds', '12.5')
+    expect(node('decision-results').textContent).toBe(shown)
+    expect(node<HTMLButtonElement>('decision-save-smt').disabled).toBe(false)
+    expect(node('decision-status').textContent).not.toContain('Input changed')
+    change('decision-seconds', '500')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
+    expect(node('decision-results').textContent).toBe(shown)
+    change('decision-seconds', '12.5'); checked('decision-mode', false)
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(false)
+    checked('decision-regular', !node<HTMLInputElement>('decision-regular').checked)
+    expect(node('decision-results').textContent).toBe('')
+    expect(node('decision-status').textContent).toContain('Input changed')
+  })
+
   test('Clear premises preserves graph, conclusion, task and options', () => {
     checked('decision-regular', true); checked('decision-mode', true); change('decision-seconds', '16.1')
     const previousGraph = node<HTMLTextAreaElement>('decision-graph').value

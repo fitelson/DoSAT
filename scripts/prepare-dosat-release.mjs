@@ -44,6 +44,6 @@ const copy = async (source, relative) => {
 for (const relative of [...seen].sort()) await copy(path.join(dist, relative), relative)
 // The old directory keeps its files; this compatibility config retires its HTML routes.
 await copy(path.join(dist, '.htaccess'), 'dist/.htaccess')
-const manifest = { product: title, subtitle, target: 'https://fitelson.org/DoSAT/', state: 'prepared; publication requires completed phase review', createdAt: new Date().toISOString(), pages: ['index.html'], retiredRoutes: ['/DoSAT/dist/decision.html', '/DoSAT/dist/causal.html', '/DoSAT/dist/do_calculus.html', '/DoSAT/dist/index.html', '/DoSAT/dist/'], files }
+const manifest = { product: title, subtitle, target: 'https://fitelson.org/DoSAT/', state: 'prepared; publication requires Branden\'s authorization for this release', createdAt: new Date().toISOString(), pages: ['index.html'], retiredRoutes: ['/DoSAT/dist/decision.html', '/DoSAT/dist/causal.html', '/DoSAT/dist/do_calculus.html', '/DoSAT/dist/index.html', '/DoSAT/dist/'], files }
 await fs.writeFile(path.join(destination, 'release-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
 console.log(JSON.stringify({ destination, files: Object.keys(files).length, target: manifest.target }))

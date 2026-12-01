@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { assert_parse_sentence, unchecked_constraint_parser } from './parser'
-import {
+import { CausalSyntaxError,
   CAUSAL_LIMITS,
   causal_real_variable_error,
   normalize_causal_variable,
@@ -181,11 +181,23 @@ describe('causal probability syntax', () => {
     expect(() => parse_causal_document('X; Y', source)).toThrow(/Invalid constraint/)
   })
 
+  test.each([
+    ['Pr(X) =', 'Constraint line 1: Invalid constraint: syntax error at column 8: the expression is incomplete.'],
+    ['   Pr(X) = 1/2 +  # trailing comment', 'Constraint line 1: Invalid constraint: syntax error at column 17: the expression is incomplete.'],
+    ['Pr(Y | X) = Pr(Y | do(X)) Pr(X)', 'Constraint line 1: Invalid constraint: syntax error at column 27, before "Pr(X)".'],
+    ['Pr(X) = 1\n\nPr(Y | X &) = 1', 'Constraint line 3: Invalid conditioning event: syntax error at column 11, before ") = 1".'],
+    ['Pr( X Y ) = 1', 'Constraint line 1: Invalid probability event: syntax error at column 7, before "Y ) = 1".'],
+    ['x * (Pr(Y | do(X),  ~ ) + 1) = 1', 'Constraint line 1: Invalid conditioning event after do(...): syntax error at column 22, before ") + 1) = 1".'],
+  ])('locates the syntax error of %j in the line as typed', (source, message) => {
+    expect(() => parse_causal_document('X; Y', source)).toThrow(message)
+    try { parse_causal_document('X; Y', source) } catch (error) { expect(error).toBeInstanceOf(CausalSyntaxError) }
+  })
+
   test('rejects a same-line alias even when its target query is already registered', () => {
     // Without delimiters, Pr(X)A becomes CausalQueryAA, an exact key created
     // later on this same line. The reserved-name validator alone cannot help.
     const line = 'Pr(X)A + ' + Array(26).fill('Pr(X | do(X=1))').join(' + ') + ' = 1/3 + 26'
-    expect(() => parse_causal_document('X', line)).toThrow(/Invalid constraint: At column/)
+    expect(() => parse_causal_document('X', line)).toThrow(/Invalid constraint: syntax error at column 6, before "A \+ Pr\(X \| do\(X=…"/)
   })
 
   test('rejects adjacency that previously aliased the twenty-seventh probability query', () => {

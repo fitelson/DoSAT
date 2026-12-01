@@ -720,7 +720,7 @@ test('real variables keep exact values in the model and in Evaluate model', asyn
   await page.getByTestId('decision-run').click()
   await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
   await expect(page.getByTestId('decision-real-table')).toContainText('12345678901234567891/100000000000000000000')
-  await expect(page.getByTestId('decision-real-table')).toContainText('(root-obj (+ (^ x 2) (- 2)) 2)')
+  await expect(page.getByTestId('decision-real-table')).toContainText('√2 ≈ 1.414214')
   await page.getByTestId('model-evaluate-input').fill('y^2 + x'); await page.getByTestId('model-evaluate-run').click()
   await expect(page.getByTestId('model-evaluate-result')).toContainText('Exact value in this model: 212345678901234567891/100000000000000000000')
   expect(errors).toEqual([])
@@ -767,17 +767,50 @@ test('a run that fails, or an edit that makes the input invalid, leaves no earli
   await expect(page.getByTestId('model-evaluation')).toBeHidden()
   await expect(page.getByTestId('decision-save-smt')).toBeDisabled()
   await expect(run).toBeDisabled()
-  // A problem that parses but exceeds the compiler's size limit fails when run.
+  // A problem that parses but exceeds the compiler's size limit is refused before it can be run.
   await first.fill('Pr(A) = 1/2')
   await run.click()
   await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+  await first.fill('(x^1024)^1024 = 1')
+  await expect(page.getByTestId('decision-validation')).toContainText('too large')
+  await expect(run).toBeDisabled()
+  await expect(page.getByTestId('decision-witness')).toHaveCount(0)
+  await expect(page.getByTestId('model-evaluation')).toBeHidden()
+  // A long chain of equivalences is an ordinary problem.
   await first.fill(Array.from({ length: 30 }, () => 'Pr(A) = 1/2').join(' <-> '))
   await expect(run).toBeEnabled()
   await run.click()
-  await expect(page.getByTestId('decision-status')).toContainText('Error:')
-  await expect(page.getByTestId('decision-witness')).toHaveCount(0)
-  await expect(page.getByTestId('model-evaluation')).toBeHidden()
-  await expect(run).toBeEnabled()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+})
+
+test('a syntax error names its place in the row, and pasted lines become rows', async ({ page }) => {
+  await emptySatisfiabilityProblem(page)
+  const first = page.getByTestId('decision-premise-1')
+  await first.fill('Pr(A) = 1/2 Pr(A) > 0')
+  await expect(page.getByTestId('decision-premise-row-1')).toContainText('syntax error at column 13, before "Pr(A) > 0"')
+  await first.fill('')
+  await first.focus()
+  await page.evaluate(() => {
+    const data = new DataTransfer(); data.setData('text/plain', 'Pr(A) = 1/2\nPr(A)^2 = 1/4\n')
+    document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByTestId('decision-premise-1')).toHaveValue('Pr(A) = 1/2')
+  await expect(page.getByTestId('decision-premise-2')).toHaveValue('Pr(A)^2 = 1/4')
+  await expect(page.getByTestId('decision-validation')).toContainText('2 constraints ready.')
+})
+
+test('an irrational value is shown as a radical with a decimal, and a repeated term once', async ({ page }) => {
+  await emptySatisfiabilityProblem(page)
+  await page.getByTestId('decision-premise-1').fill('Pr(A)^2 = 1/2 & Pr(A) + Pr(A) > 1')
+  await page.getByTestId('decision-run').click()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+  await expect(page.getByTestId('decision-query-table').locator('tbody tr')).toHaveCount(1)
+  await expect(page.getByTestId('decision-query-table')).toContainText('√2/2 ≈ 0.707107')
+  // The result stays while only the time limit changes.
+  await page.getByTestId('decision-mode').check()
+  await expect(page.getByTestId('decision-witness')).toBeVisible()
+  await page.getByTestId('model-evaluate-input').fill('Pr(A)^2')
+  await expect(page.getByTestId('model-evaluate-result')).toContainText('Exact value in this model: 1/2')
 })
 
 test('many decisions in one page session keep working', { tag: '@slow' }, async ({ page }) => {

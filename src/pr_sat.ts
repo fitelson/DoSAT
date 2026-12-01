@@ -866,8 +866,8 @@ const div0_definedness_in_constraint = (constraint: Constraint): Constraint[] =>
   }
 }
 
-const guard_div0_conditions = (constraint: Constraint, expand_biconditionals: boolean): Constraint => {
-  const sub = (c: Constraint): Constraint => guard_div0_conditions(c, expand_biconditionals)
+export const guard_div0_conditions_in_constraint = (constraint: Constraint): Constraint => {
+  const sub = guard_div0_conditions_in_constraint
   if (
     constraint.tag === 'equal' ||
     constraint.tag === 'not_equal' ||
@@ -886,29 +886,12 @@ const guard_div0_conditions = (constraint: Constraint, expand_biconditionals: bo
   } else if (constraint.tag === 'conditional') {
     return cor(cnot(sub(constraint.left)), sub(constraint.right))
   } else if (constraint.tag === 'biconditional') {
-    if (expand_biconditionals) {
-      const left = sub(constraint.left)
-      const right = sub(constraint.right)
-      return cand(cor(cnot(left), right), cor(cnot(right), left))
-    }
     // Each side is guarded once. Writing this as two conditionals would copy
     // both sides and double the output for every nested biconditional.
     return { tag: 'biconditional', left: sub(constraint.left), right: sub(constraint.right) }
   } else {
     return fallthrough('guard_div0_conditions_in_constraint', constraint)
   }
-}
-
-export const guard_div0_conditions_in_constraint = (constraint: Constraint): Constraint => {
-  return guard_div0_conditions(constraint, false)
-}
-
-// DoSAT only. The causal reduction was audited with a biconditional guarded as
-// two conditionals, `(~L v R) & (~R v L)`, the sides being shared objects, and
-// its size limits are stated for that form. It is logically the same guard.
-// The causal compiler keeps it so that its solver input does not change.
-export const guard_div0_conditions_in_causal_constraint = (constraint: Constraint): Constraint => {
-  return guard_div0_conditions(constraint, true)
 }
 
 export const combine_inverse = (svs1: RealExprMap['state_variable_sum'], svs2: RealExprMap['state_variable_sum']): RealExpr => {

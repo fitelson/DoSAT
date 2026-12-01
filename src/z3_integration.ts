@@ -7,10 +7,16 @@ import { as_array, assert, assert_exists, assert_result, fallthrough, Res, sleep
 type RealExpr = PrSat['RealExpr']
 type Constraint = PrSat['Constraint']
 
+// Set by vite.config.ts in the page's build; absent in the unit tests.
+declare const __Z3_ASSET_VERSION__: string | undefined
+
 export const init_z3 = async (): Promise<Z3HighLevel & Z3LowLevel> => {
     // console.log('Initializing z3...')
     // const init_start = performance.now()
-    const z3_interface = await init()
+    // The page loads z3-built.js under a content hash (see vite.config.ts).
+    // Ask for z3-built.wasm under the same one, so both can be cached.
+    const version = typeof __Z3_ASSET_VERSION__ === 'string' ? __Z3_ASSET_VERSION__ : undefined
+    const z3_interface = await init(version === undefined ? {} : { locateFile: (file: string, directory: string) => `${directory}${file}?v=${version}` })
     // const init_end = performance.now()
     // console.log('done!')
     // console.log(`init time: ${(init_end - init_start) / 1000} seconds.`)

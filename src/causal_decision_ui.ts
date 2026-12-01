@@ -142,7 +142,9 @@ const invalidate = (): void => {
   status.textContent = running ? 'Input changed; cancelling the previous decision…' : evaluationPanel.busy() ? 'Input changed; waiting for model evaluation to settle…' : 'Input changed; decide the current problem.'
   refresh()
 }
-for (const field of [graph, conclusion, entailment, satisfiability, mode, seconds, regular]) field.addEventListener('input', invalidate)
+for (const field of [graph, conclusion, entailment, satisfiability, regular]) field.addEventListener('input', invalidate)
+// The time limit applies to the next run. It is not part of the problem, so a result on screen stays.
+for (const field of [mode, seconds]) field.addEventListener('input', () => refresh())
 if (typeof ResizeObserver !== 'undefined') {
   for (const field of [graph, conclusion]) {
     let width = -1

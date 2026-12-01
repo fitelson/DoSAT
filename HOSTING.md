@@ -8,12 +8,17 @@ and auxiliary interfaces are preserved as local references under reference-ui/.
 npm run prepare:release builds one entry and copies only its current referenced
 assets, root Z3/COI runtime files, and root/compatibility .htaccess into a fresh
 preserved release. Its manifest has pages=[index.html] and five retired /dist/
-routes; those URLs redirect to the canonical root. Stable runtime filenames
-revalidate, WASM has application/wasm MIME, and COOP/COEP isolation headers apply
+routes; those URLs redirect to the canonical root. The Z3 engine files keep
+their names; the page requests them as `z3-built.js?v=<hash of both files>`
+(set in vite.config.ts), and only such a request is cacheable for good, because
+this server never answers a revalidation with "not modified". Text and WASM are
+compressed in transit. WASM has application/wasm MIME, and COOP/COEP isolation headers apply
 at the root as well as compatibility paths. Do not add an index.html redirect
 that also redirects Apache's internal directory-index request.
 
-Publish only after the current scoped consensus gate passes. The helper in
+Publish only with Branden's authorization for that release (the consensus gate
+ended on 2026-12-01; see AGENTS.md), through `tools/z3-update` in the PrSAT hub.
+The earlier helper in
 reviews/single_page_model_eval_2026-10-12T01-02-21Z/publish.py uses one SSH session,
 verifies all staged bytes, installs runtime/assets first, then root headers
 without retirement redirects, the application index, and final redirects. This

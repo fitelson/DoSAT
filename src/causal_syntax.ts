@@ -150,6 +150,33 @@ const check_exponents = (constraint: PrSat['Constraint']): void => {
   }
 }
 
+/**
+ * A syntax error located in the line as it was typed. A line is parsed after
+ * its probability queries have been replaced by placeholders, and an event is
+ * parsed on its own, so the parser's position is mapped back before it is
+ * shown. `column` counts from 1.
+ */
+export class CausalSyntaxError extends Error {
+  constructor(readonly what: string, readonly column: number, readonly rest: string, lineNumber?: number) {
+    super(`${lineNumber === undefined ? '' : `Constraint line ${lineNumber}: `}${what === '' ? 'Syntax' : `${what}: syntax`} error at column ${column}${rest === '' ? ': the expression is incomplete' : `, before "${rest}"`}.`)
+    this.name = 'CausalSyntaxError'
+  }
+  on_line(lineNumber: number): CausalSyntaxError { return new CausalSyntaxError(this.what, this.column, this.rest, lineNumber) }
+}
+
+/** `offset` counts from 0 in `raw`, the line without its comment. */
+export const causal_syntax_error = (what: string, raw: string, offset: number): CausalSyntaxError => {
+  const at = Math.min(Math.max(0, offset), raw.length)
+  const rest = raw.slice(at).trim()
+  return new CausalSyntaxError(what, at + 1, rest.length > 16 ? `${rest.slice(0, 16)}…` : rest)
+}
+
+/** The 0-based position in a failure reported by the inherited parser. */
+const parser_offset = (message: string): number => {
+  const match = /^At column (\d+)/.exec(message)
+  return match === null ? 0 : Number(match[1]) - 1
+}
+
 const strip_comment = (line: string): string => line.split('#', 1)[0].trim()
 
 const check_input_length = (length: number): void => {
@@ -285,9 +312,13 @@ const validate_sentence_variables = (graph: CausalGraph, sentence: PrSat['Senten
   }
 }
 
-const parse_causal_sentence = (graph: CausalGraph, source: string, role: string): PrSat['Sentence'] => {
+/** `source` begins at position `offset` of `raw`, the line being parsed. */
+const parse_causal_sentence = (graph: CausalGraph, source: string, role: string, offset: number, raw: string): PrSat['Sentence'] => {
   const result = parse_sentence(source.trim())
-  if (!result[0]) throw new Error(result[1] === TOO_DEEP_MESSAGE ? TOO_DEEP_TO_PARSE : `Invalid ${role}: ${result[1]}`)
+  if (!result[0]) {
+    if (result[1] === TOO_DEEP_MESSAGE) throw new Error(TOO_DEEP_TO_PARSE)
+    throw causal_syntax_error(`Invalid ${role}`, raw, offset + source.length - source.trimStart().length + parser_offset(result[1]))
+  }
   validate_sentence_variables(graph, result[1])
   return result[1]
 }
@@ -340,26 +371,31 @@ const parse_interventions = (graph: CausalGraph, source: string): Intervention[]
   return intervention
 }
 
-const parse_probability = (graph: CausalGraph, inner: string, source: string): CausalProbability => {
+/** `inner`, the text between the parentheses, begins at position `offset` of `raw`. */
+const parse_probability = (graph: CausalGraph, inner: string, source: string, offset: number, raw: string): CausalProbability => {
   const separator = conditional_separator(inner)
   const eventSource = separator === undefined ? inner : inner.slice(0, separator)
-  const event = parse_causal_sentence(graph, eventSource, 'probability event')
+  const event = parse_causal_sentence(graph, eventSource, 'probability event', offset, raw)
   if (separator === undefined) return { event, intervention: [], source }
-  const condition = inner.slice(separator + 1).trim()
+  const afterBar = inner.slice(separator + 1)
+  const conditionOffset = offset + separator + 1 + afterBar.length - afterBar.trimStart().length
+  const condition = afterBar.trim()
   const doLead = /^do\s*\(/.exec(condition)
   if (!doLead) {
-    const given = parse_causal_sentence(graph, condition, 'conditioning event')
+    const given = parse_causal_sentence(graph, condition, 'conditioning event', conditionOffset, raw)
     return { event, given, intervention: [], source }
   }
   const opening = condition.indexOf('(')
   const closing = matching_parenthesis(condition, opening)
   const intervention = parse_interventions(graph, condition.slice(opening + 1, closing))
-  const tail = condition.slice(closing + 1).trim()
+  const afterDo = condition.slice(closing + 1)
+  const tail = afterDo.trim()
   if (!tail) return { event, intervention, source }
   if (!tail.startsWith(',')) {
     throw new Error('Place observational conditioning after the intervention with a comma, such as Pr(Y | do(X), Z).')
   }
-  const given = parse_causal_sentence(graph, tail.slice(1), 'conditioning event after do(...)')
+  const tailOffset = conditionOffset + closing + 1 + afterDo.length - afterDo.trimStart().length
+  const given = parse_causal_sentence(graph, tail.slice(1), 'conditioning event after do(...)', tailOffset + 1, raw)
   return { event, given, intervention, source }
 }
 
@@ -374,15 +410,36 @@ const query_name = (index: number): string => {
   return `${QUERY_PREFIX}${suffix}`
 }
 
-/** Replace probabilities with alphabetic variables accepted by the existing parser. */
+/** Where one probability query sits in the typed text and in the text the parser reads. */
+type QuerySpan = { typedStart: number, typedEnd: number, parsedStart: number, parsedEnd: number }
+
+/** The position in the typed text of a position in the text the parser reads. */
+const typed_offset = (parsed: number, spans: QuerySpan[]): number => {
+  let shift = 0
+  for (const span of spans) {
+    if (parsed < span.parsedStart) break
+    // A failure inside a placeholder is a failure at that probability query.
+    if (parsed < span.parsedEnd) return span.typedStart
+    shift = span.typedEnd - span.parsedEnd
+  }
+  return parsed + shift
+}
+
+/**
+ * Replace probabilities with alphabetic variables accepted by the existing
+ * parser. `source` begins at position `offset` of `raw`.
+ */
 const substitute_probabilities = (
   graph: CausalGraph,
   source: string,
   probabilities: Record<string, CausalProbability>,
-): string => {
+  offset: number,
+  raw: string,
+): { substituted: string, spans: QuerySpan[] } => {
   check_expression_size(source)
   let substituted = ''
   let cursor = 0
+  const spans: QuerySpan[] = []
   const probabilityLead = /\b(?:Pr|P|p)\s*\(/g
   let match: RegExpExecArray | null
   while ((match = probabilityLead.exec(source)) !== null) {
@@ -393,14 +450,16 @@ const substitute_probabilities = (
       throw new Error(`At most ${CAUSAL_LIMITS.max_probabilities} probability queries are supported in one causal document.`)
     }
     const name = query_name(ordinal)
-    probabilities[name] = parse_probability(graph, source.slice(opening + 1, closing), source.slice(match.index, closing + 1))
+    probabilities[name] = parse_probability(graph, source.slice(opening + 1, closing), source.slice(match.index, closing + 1), offset + opening + 1, raw)
     // Parentheses preserve token boundaries next to identifiers and queries.
     // Bare placeholders could merge into a free real or even another query key.
-    substituted += source.slice(cursor, match.index) + `(${name})`
+    substituted += source.slice(cursor, match.index)
+    spans.push({ typedStart: match.index, typedEnd: closing + 1, parsedStart: substituted.length, parsedEnd: substituted.length + name.length + 2 })
+    substituted += `(${name})`
     cursor = closing + 1
     probabilityLead.lastIndex = cursor
   }
-  return substituted + source.slice(cursor)
+  return { substituted: substituted + source.slice(cursor), spans }
 }
 
 export const parse_causal_document = (graphText: string, constraintText: string): CausalDocument => {
@@ -415,11 +474,16 @@ export const parse_causal_document = (graphText: string, constraintText: string)
     if (constraints.length >= CAUSAL_LIMITS.max_constraints) {
       throw new Error(`At most ${CAUSAL_LIMITS.max_constraints} causal constraint lines are supported.`)
     }
+    const raw = line.split('#', 1)[0]
+    const lead = raw.length - raw.trimStart().length
     try {
-      const substituted = substitute_probabilities(graph, text, probabilities)
+      const { substituted, spans } = substitute_probabilities(graph, text, probabilities, lead, raw)
       const result = parse_substituted_constraint(substituted)
-      // The inherited parser reports its own stack overflow as a parse error.
-      if (!result[0]) throw new Error(result[1] === TOO_DEEP_MESSAGE ? TOO_DEEP_TO_PARSE : `Invalid constraint: ${result[1]}`)
+      if (!result[0]) {
+        // The inherited parser reports its own stack overflow as a parse error.
+        if (result[1] === TOO_DEEP_MESSAGE) throw new Error(TOO_DEEP_TO_PARSE)
+        throw causal_syntax_error('Invalid constraint', raw, lead + typed_offset(parser_offset(result[1]), spans))
+      }
       const identifiers = free_real_variables_in_constraint_or_real_expr({ tag: 'constraint', constraint: result[1] }, new Set<string>())
       validate_causal_query_identifiers(identifiers, probabilities)
       for (const id of identifiers) {
@@ -431,6 +495,7 @@ export const parse_causal_document = (graphText: string, constraintText: string)
       constraints.push(result[1])
       source.push(text)
     } catch (error) {
+      if (error instanceof CausalSyntaxError) throw error.on_line(lineIndex + 1)
       const recursionOverflow = error instanceof Error &&
         (error instanceof RangeError || error.name === 'InternalError') && /call stack|too much recursion/i.test(error.message)
       const detail = recursionOverflow ? TOO_DEEP_TO_PARSE

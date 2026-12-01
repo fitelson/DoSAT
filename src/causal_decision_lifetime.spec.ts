@@ -64,7 +64,8 @@ describe('exact values and unassigned variables on the decision page path', () =
       'x = 12345678901234567891/100000000000000000000\ny = 9007199254740993\nz^2 = 2 & z > 0\nPr(X) = 1/3000000000000000000000000'))))
     expect(free_value(witness, 'x')).toBe('12345678901234567891/100000000000000000000')
     expect(free_value(witness, 'y')).toBe('9007199254740993')
-    expect(free_value(witness, 'z')).toBe('(root-obj (+ (^ x 2) (- 2)) 2)')
+    expect(witness.freeParameters.find(parameter => parameter.variable === 'z')?.value).toBe('(root-obj (+ (^ x 2) (- 2)) 2)')
+    expect(free_value(witness, 'z')).toBe('√2 ≈ 1.414214')
     expect(witness.queries.map(query => query.defined ? format_exact_value(query.value) : 'undefined')).toEqual(['1/3000000000000000000000000'])
   })
 

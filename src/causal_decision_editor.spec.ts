@@ -27,7 +27,34 @@ beforeEach(() => {
 })
 afterEach(() => { dom.window.close(); vi.unstubAllGlobals() })
 
+const paste = (field: HTMLInputElement, text: string): Event => {
+  const event = new dom.window.Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { getData: () => text } })
+  field.dispatchEvent(event)
+  return event
+}
+
 describe('causal decision row editor', () => {
+  test('pasted lines each get a row; the text around the caret stays at both ends', () => {
+    editor.setValue('Pr(X)=1/2\nAB')
+    const second = inputs()[1]
+    second.focus(); second.setSelectionRange(1, 1)
+    expect(paste(second, 'Pr(Y)=1/3\r\nPr(Z)=1/4\n# note\n').defaultPrevented).toBe(true)
+    expect(editor.getValue()).toBe('Pr(X)=1/2\nAPr(Y)=1/3\nPr(Z)=1/4\n# noteB')
+    expect(inputs()).toHaveLength(4)
+    expect(editor.batch.value).toBe(editor.getValue())
+    expect(dom.window.document.activeElement).toBe(inputs()[3])
+    expect(inputs()[3].selectionStart).toBe('# note'.length)
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  test('a single pasted line is left to the browser', () => {
+    editor.setValue('Pr(X)=1/2')
+    expect(paste(inputs()[0], ' & Pr(Y)=1/3').defaultPrevented).toBe(false)
+    expect(inputs()).toHaveLength(1)
+    expect(changed).not.toHaveBeenCalled()
+  })
+
   test('keeps one empty placeholder for empty premises, without creating a constraint', () => {
     expect(inputs()).toHaveLength(1)
     expect(editor.getValue()).toBe('')
