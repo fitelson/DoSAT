@@ -25,6 +25,9 @@ The retired-page browser suite is:
 npm run test:e2e:legacy
 ```
 
+GitHub runs lint, the build and the unit suite on every push to `main`
+(`.github/workflows/checks.yml`). The browser suites run locally only.
+
 Before release, run units and public-page browsers once on the final candidate.
 Include retired-page browsers when shared parser, translation, solver or causal
 changes affect them. Preserve real browser coverage of editing/invalidation,
