@@ -251,9 +251,9 @@ describe('division-free exact polynomial reduction', () => {
   })
 
   test('free real names similar to internal names are retained and do not collide', () => {
-    const compiled = compile('decisionaux=2\npXroot=3\nx/decisionaux=1')
+    const compiled = compile('decisionaux=2\npxroot=3\nx/decisionaux=1')
     expect(compiled.causal.variables).toContain('decisionaux')
-    expect(compiled.causal.variables).toContain('pXroot')
+    expect(compiled.causal.variables).toContain('pxroot')
     expect(compiled.causal.variables).toContain('p_X_root')
     expect(new Set(compiled.variables).size).toBe(compiled.variables.length)
   })

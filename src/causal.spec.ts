@@ -207,10 +207,22 @@ describe('Boolean causal compilation', () => {
     expect(() => compile_causal_document(document)).toThrow('requires an integer literal exponent')
   })
 
+  // The exponent rules are applied when a line is parsed and again by the
+  // compiler. This builds the document a parser without that check would give.
+  const document_with_exponent = (exponent: string): CausalDocument => {
+    const document = parse_causal_document('X', 'Pr(X)^(1) = 1/2')
+    const constraint = document.constraints[0]
+    if (constraint.tag !== 'equal' || constraint.left.tag !== 'power') throw new Error('Expected a power comparison.')
+    const magnitude = exponent.replace(/^-/, '')
+    const literal: RealExpr = { tag: 'literal', value: parseFloat(magnitude), source: magnitude }
+    constraint.left.exponent = exponent.startsWith('-') ? neg(literal) : literal
+    return document
+  }
+
   test('rejects exact fractional exponent decimals that round to positive or negative integers', () => {
     for (const exponent of ['1.0000000000000001', '0.99999999999999999', '-1.0000000000000001', '-0.99999999999999999']) {
-      const document = parse_causal_document('X', `Pr(X)^(${exponent}) = 1/2`)
-      expect(() => compile_causal_document(document)).toThrow('requires an integer literal exponent')
+      expect(() => parse_causal_document('X', `Pr(X)^(${exponent}) = 1/2`)).toThrow('requires an integer literal exponent')
+      expect(() => compile_causal_document(document_with_exponent(exponent))).toThrow('requires an integer literal exponent')
     }
   })
 
@@ -224,8 +236,17 @@ describe('Boolean causal compilation', () => {
 
   test('bounds exact huge integer exponent sources, including nonfinite JS approximations', () => {
     for (const exponent of ['9007199254740993', '9'.repeat(400), '-9007199254740993', `-${'9'.repeat(400)}`]) {
-      const document = parse_causal_document('X', `Pr(X)^(${exponent}) = 1/2`)
-      expect(() => compile_causal_document(document)).toThrow('Exponent magnitude must be at most 1024')
+      expect(() => parse_causal_document('X', `Pr(X)^(${exponent}) = 1/2`)).toThrow('Exponent magnitude must be at most 1024')
+      expect(() => compile_causal_document(document_with_exponent(exponent))).toThrow('Exponent magnitude must be at most 1024')
+    }
+  })
+
+  test('an exponent that is not an integer literal is rejected when the line is parsed', () => {
+    for (const source of ['Pr(X)^(1/2) = 1/2', 'Pr(X)^x = 1/2', 'Pr(X)^2^3 = 1/2', 'x^0.5 = 1', '2^Pr(X) = 1', 'Pr(X)^1025 = 0']) {
+      expect(() => parse_causal_document('X', source)).toThrow(/Constraint line 1: (Exponentiation in solver input requires an integer literal exponent|Exponent magnitude must be at most 1024)/)
+    }
+    for (const source of ['Pr(X)^2 = 1/4', 'Pr(X)^(-2) = 4', 'Pr(X)^1024 = 0', 'x^2.0 = 1', '(x^3)^2 = 1']) {
+      expect(() => parse_causal_document('X', source)).not.toThrow()
     }
   })
 

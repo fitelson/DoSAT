@@ -68,9 +68,9 @@ describe('causal formula previews', () => {
   })
 
   test('keeps free user variables intact alongside probability placeholders', () => {
-    const math = render_causal_constraint(graph, 'Rate * Pr(Y|do(X)) = Alpha + Pr(Y)')
-    expect(Array.from(math.querySelectorAll('mi'), node => node.textContent)).toContain('Rate')
-    expect(Array.from(math.querySelectorAll('mi'), node => node.textContent)).toContain('Alpha')
+    const math = render_causal_constraint(graph, 'rate * Pr(Y|do(X)) = alpha + Pr(Y)')
+    expect(Array.from(math.querySelectorAll('mi'), node => node.textContent)).toContain('rate')
+    expect(Array.from(math.querySelectorAll('mi'), node => node.textContent)).toContain('alpha')
     expect(math.querySelectorAll('.causal-probability')).toHaveLength(2)
   })
 
@@ -123,7 +123,7 @@ describe('causal formula previews', () => {
     expect(() => render_causal_constraint(graph, source)).toThrow(/exactly one/)
   })
 
-  test.each(['Pr(Y) + 1', 'Pr(Y) = 0', 'Pr(Y)\nPr(X)', 'Pr(Y) # comment', 'Rate'])('requires one probability term: %s', source => {
+  test.each(['Pr(Y) + 1', 'Pr(Y) = 0', 'Pr(Y)\nPr(X)', 'Pr(Y) # comment', 'rate'])('requires one probability term: %s', source => {
     expect(() => render_causal_probability(graph, source)).toThrow()
   })
 
@@ -148,21 +148,21 @@ describe('causal evaluation previews', () => {
   })
 
   test('keeps exact arithmetic literal spelling and user variables', () => {
-    const source = '0.1000000000000000000001*Rate + Alpha^2 - 9007199254740993/1.00000'
+    const source = '0.1000000000000000000001*rate + alpha^2 - 9007199254740993/1.00000'
     const math = render_causal_evaluation(graph, source)
     const identifiers = Array.from(math.querySelectorAll('mi'), node => node.textContent)
     expect(identifiers).toContain('0.1000000000000000000001')
     expect(identifiers).toContain('9007199254740993')
     expect(identifiers).toContain('1.00000')
-    expect(identifiers).toContain('Rate')
-    expect(identifiers).toContain('Alpha')
+    expect(identifiers).toContain('rate')
+    expect(identifiers).toContain('alpha')
     expect(math.querySelectorAll('msup')).toHaveLength(1)
     expect(math.querySelectorAll('mfrac')).toHaveLength(1)
     expect(math.getAttribute('aria-label')).toBe(source)
   })
 
   test('renders compound constraints with the existing causal constraint adapter', () => {
-    const source = '(Pr(Y|do(X)) = 1/2) v ~(Pr(Y|do(~X),Z) >= Rate)'
+    const source = '(Pr(Y|do(X)) = 1/2) v ~(Pr(Y|do(~X),Z) >= rate)'
     const math = render_causal_evaluation(graph, source)
     const existing = render_causal_constraint(graph, source)
     expect(math.outerHTML).toBe(existing.outerHTML)
@@ -170,7 +170,7 @@ describe('causal evaluation previews', () => {
     expect(math.textContent).not.toContain('CausalQuery')
   })
 
-  test.each(['1.00000', 'Rate', 'Pr(Y|do(X))'])('allows the real expression %s without requiring a comparison', source => {
+  test.each(['1.00000', 'rate', 'Pr(Y|do(X))'])('allows the real expression %s without requiring a comparison', source => {
     const math = render_causal_evaluation(graph, source)
     expect(math.getAttribute('aria-label')).toBe(source)
     expect(math.textContent).not.toContain('=0')
@@ -212,7 +212,7 @@ describe('causal evaluation previews', () => {
   })
 
   test('the real expression DOM consists only of safe MathML', () => {
-    const math = render_causal_evaluation(graph, 'Pr(Y|do(~X),Z) + Rate/2')
+    const math = render_causal_evaluation(graph, 'Pr(Y|do(~X),Z) + rate/2')
     for (const node of [math, ...Array.from(math.querySelectorAll('*'))]) {
       expect(node.namespaceURI).toBe('http://www.w3.org/1998/Math/MathML')
       expect(node.getAttributeNames().some(name => name.startsWith('on'))).toBe(false)

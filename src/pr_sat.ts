@@ -110,6 +110,9 @@ export class LetterSet {
 
 export const MAX_TRUTH_TABLE_LETTERS = 12
 export const MAX_ABS_SOLVER_EXPONENT = 1024
+// Powers are expanded into repeated products, and nested powers multiply.
+// This bounds the number of base copies one power may expand to.
+export const MAX_POWER_EXPANSION = 65536
 
 export class TruthTable {
   private readonly letter_ids: SentenceMap['letter'][]
@@ -751,7 +754,7 @@ export const div0_conditions_in_constraint_or_real_expr = (c_or_re: ConstraintOr
   }
 }
 
-const signed_integer_literal_value = (expr: RealExpr): number | undefined => {
+export const signed_integer_literal_value = (expr: RealExpr): number | undefined => {
   if (expr.tag === 'literal' && Number.isSafeInteger(expr.value)) {
     return expr.value
   } else if (expr.tag === 'negative' && expr.expr.tag === 'literal' && Number.isSafeInteger(expr.expr.value)) {
@@ -863,8 +866,8 @@ const div0_definedness_in_constraint = (constraint: Constraint): Constraint[] =>
   }
 }
 
-export const guard_div0_conditions_in_constraint = (constraint: Constraint): Constraint => {
-  const sub = guard_div0_conditions_in_constraint
+const guard_div0_conditions = (constraint: Constraint, expand_biconditionals: boolean): Constraint => {
+  const sub = (c: Constraint): Constraint => guard_div0_conditions(c, expand_biconditionals)
   if (
     constraint.tag === 'equal' ||
     constraint.tag === 'not_equal' ||
@@ -883,12 +886,29 @@ export const guard_div0_conditions_in_constraint = (constraint: Constraint): Con
   } else if (constraint.tag === 'conditional') {
     return cor(cnot(sub(constraint.left)), sub(constraint.right))
   } else if (constraint.tag === 'biconditional') {
-    const left = sub(constraint.left)
-    const right = sub(constraint.right)
-    return cand(cor(cnot(left), right), cor(cnot(right), left))
+    if (expand_biconditionals) {
+      const left = sub(constraint.left)
+      const right = sub(constraint.right)
+      return cand(cor(cnot(left), right), cor(cnot(right), left))
+    }
+    // Each side is guarded once. Writing this as two conditionals would copy
+    // both sides and double the output for every nested biconditional.
+    return { tag: 'biconditional', left: sub(constraint.left), right: sub(constraint.right) }
   } else {
     return fallthrough('guard_div0_conditions_in_constraint', constraint)
   }
+}
+
+export const guard_div0_conditions_in_constraint = (constraint: Constraint): Constraint => {
+  return guard_div0_conditions(constraint, false)
+}
+
+// DoSAT only. The causal reduction was audited with a biconditional guarded as
+// two conditionals, `(~L v R) & (~R v L)`, the sides being shared objects, and
+// its size limits are stated for that form. It is logically the same guard.
+// The causal compiler keeps it so that its solver input does not change.
+export const guard_div0_conditions_in_causal_constraint = (constraint: Constraint): Constraint => {
+  return guard_div0_conditions(constraint, true)
 }
 
 export const combine_inverse = (svs1: RealExprMap['state_variable_sum'], svs2: RealExprMap['state_variable_sum']): RealExpr => {
@@ -1029,7 +1049,7 @@ const translate_constraints_to_smtlib = (tt: TruthTable, index_to_eliminate: num
   smtlib_lines.push(['set-logic', 'QF_NRA'])
 
   for (const rv of tt.variables.real) {
-    const declaration = ['declare-const', rv, 'Real']
+    const declaration = ['declare-const', real_variable_id(rv), 'Real']
     smtlib_lines.push(declaration)
   }
 
@@ -1272,17 +1292,17 @@ export const translate_real_expr = (tt: TruthTable, expr: RealExpr): RealExpr =>
   }
 }
 
-const flatten_constraint_children = (tag: 'conjunction' | 'disjunction' | 'conditional', constraint: Constraint, acc: S[] = []): S[] => {
+const flatten_constraint_children = (tag: 'conjunction' | 'disjunction' | 'conditional', constraint: Constraint, options: SolverInputOptions, acc: S[] = []): S[] => {
   if (constraint.tag === tag) {
-    const lc = flatten_constraint_children(tag, constraint.left, acc)
-    return flatten_constraint_children(tag, constraint.right, lc)
+    const lc = flatten_constraint_children(tag, constraint.left, options, acc)
+    return flatten_constraint_children(tag, constraint.right, options, lc)
   } else {
-    acc.push(constraint_to_smtlib(constraint))
+    acc.push(constraint_to_smtlib(constraint, options))
     return acc
   }
 }
 
-export const constraint_to_smtlib = (constraint: Constraint): S => {
+export const constraint_to_smtlib = (constraint: Constraint, options: SolverInputOptions = PRSAT_SOLVER_INPUT): S => {
   // :funs ( (true Bool)  (false Bool)  (not Bool Bool)
   // (=> Bool Bool Bool :right-assoc)  (and Bool Bool Bool :left-assoc)
   // (or Bool Bool Bool :left-assoc)  (xor Bool Bool Bool :left-assoc)
@@ -1304,27 +1324,27 @@ export const constraint_to_smtlib = (constraint: Constraint): S => {
   // )
 
   if (constraint.tag === 'negation') {
-    return ['not', constraint_to_smtlib(constraint.constraint)]
+    return ['not', constraint_to_smtlib(constraint.constraint, options)]
   } else if (constraint.tag === 'conjunction') {
-    return ['and', ...flatten_constraint_children(constraint.tag, constraint.left), ...flatten_constraint_children(constraint.tag, constraint.right)]
+    return ['and', ...flatten_constraint_children(constraint.tag, constraint.left, options), ...flatten_constraint_children(constraint.tag, constraint.right, options)]
   } else if (constraint.tag === 'disjunction') {
-    return ['or', ...flatten_constraint_children(constraint.tag, constraint.left), ...flatten_constraint_children(constraint.tag, constraint.right)]
+    return ['or', ...flatten_constraint_children(constraint.tag, constraint.left, options), ...flatten_constraint_children(constraint.tag, constraint.right, options)]
   } else if (constraint.tag === 'conditional') {
-    return ['=>', constraint_to_smtlib(constraint.left), constraint_to_smtlib(constraint.right)]
+    return ['=>', constraint_to_smtlib(constraint.left, options), constraint_to_smtlib(constraint.right, options)]
   } else if (constraint.tag === 'biconditional') {
-    return ['=', constraint_to_smtlib(constraint.left), constraint_to_smtlib(constraint.right)]
+    return ['=', constraint_to_smtlib(constraint.left, options), constraint_to_smtlib(constraint.right, options)]
   } else if (constraint.tag === 'equal') {
-    return ['=', real_expr_to_smtlib(constraint.left), real_expr_to_smtlib(constraint.right)]
+    return ['=', real_expr_to_smtlib(constraint.left, options), real_expr_to_smtlib(constraint.right, options)]
   } else if (constraint.tag === 'not_equal') {
-    return ['not', ['=', real_expr_to_smtlib(constraint.left), real_expr_to_smtlib(constraint.right)]]
+    return ['not', ['=', real_expr_to_smtlib(constraint.left, options), real_expr_to_smtlib(constraint.right, options)]]
   } else if (constraint.tag === 'less_than') {
-    return ['<', real_expr_to_smtlib(constraint.left), real_expr_to_smtlib(constraint.right)]
+    return ['<', real_expr_to_smtlib(constraint.left, options), real_expr_to_smtlib(constraint.right, options)]
   } else if (constraint.tag === 'less_than_or_equal') {
-    return ['<=', real_expr_to_smtlib(constraint.left), real_expr_to_smtlib(constraint.right)]
+    return ['<=', real_expr_to_smtlib(constraint.left, options), real_expr_to_smtlib(constraint.right, options)]
   } else if (constraint.tag === 'greater_than') {
-    return ['>', real_expr_to_smtlib(constraint.left), real_expr_to_smtlib(constraint.right)]
+    return ['>', real_expr_to_smtlib(constraint.left, options), real_expr_to_smtlib(constraint.right, options)]
   } else if (constraint.tag === 'greater_than_or_equal') {
-    return ['>=', real_expr_to_smtlib(constraint.left), real_expr_to_smtlib(constraint.right)]
+    return ['>=', real_expr_to_smtlib(constraint.left, options), real_expr_to_smtlib(constraint.right, options)]
   } else {
     throw new Error('constraint_to_smtlib fallthrough')
   }
@@ -1334,13 +1354,66 @@ export const state_index_id = (state_index: number): string => {
   return `a_${state_index + 1}`
 }
 
-export const real_expr_to_smtlib = (expr: RealExpr): S => {
+// User variables get a prefix in solver input so that a name such as `and`,
+// `or` or `true` cannot collide with an SMT-LIB builtin.
+export const real_variable_id = (id: string): string => {
+  return `v_${id}`
+}
+
+// How solver input names a user variable and how far one power may expand.
+// PrSAT's own pages always use PRSAT_SOLVER_INPUT, the default everywhere.
+// DoSAT's causal reduction passes its own, unchanged conventions (see
+// CAUSAL_SOLVER_INPUT in causal.ts).
+export type SolverInputOptions = {
+  variable_id: (id: string) => string
+  max_power_expansion: number
+}
+
+export const PRSAT_SOLVER_INPUT: SolverInputOptions = {
+  variable_id: real_variable_id,
+  max_power_expansion: MAX_POWER_EXPANSION,
+}
+
+// Number of copies of leaf terms that expanding the powers in `expr` produces.
+const power_expansion_cost = (expr: RealExpr): number => {
+  if (expr.tag === 'literal' || expr.tag === 'variable' || expr.tag === 'probability' || expr.tag === 'given_probability') {
+    return 1
+  } else if (expr.tag === 'state_variable_sum') {
+    return Math.max(1, expr.indices.length)
+  } else if (expr.tag === 'negative') {
+    return power_expansion_cost(expr.expr)
+  } else if (expr.tag === 'power') {
+    const exponent = signed_integer_literal_value(expr.exponent)
+    return Math.max(1, Math.abs(exponent ?? 1)) * power_expansion_cost(expr.base)
+  } else if (expr.tag === 'divide') {
+    return power_expansion_cost(expr.numerator) + power_expansion_cost(expr.denominator)
+  } else {
+    return power_expansion_cost(expr.left) + power_expansion_cost(expr.right)
+  }
+}
+
+// Shared by the solver translation and the model evaluator.
+export const checked_integer_exponent = (base: RealExpr, exponent: RealExpr, max_power_expansion: number = MAX_POWER_EXPANSION): number => {
+  const exp = signed_integer_literal_value(exponent)
+  if (exp === undefined) {
+    throw new Error('Exponentiation requires an integer literal exponent.')
+  }
+  if (Math.abs(exp) > MAX_ABS_SOLVER_EXPONENT) {
+    throw new Error(`Exponent magnitude must be at most ${MAX_ABS_SOLVER_EXPONENT}; received ${exp}.`)
+  }
+  if (Number.isFinite(max_power_expansion) && Math.abs(exp) * power_expansion_cost(base) > max_power_expansion) {
+    throw new Error(`Nested exponents multiply: this power expands to more than ${max_power_expansion} terms.`)
+  }
+  return exp
+}
+
+export const real_expr_to_smtlib = (expr: RealExpr, options: SolverInputOptions = PRSAT_SOLVER_INPUT): S => {
   const flatten_children = (tag: 'plus' | 'multiply', constraint: RealExpr, acc: S[] = []): S[] => {
     if (constraint.tag === tag) {
       const lc = flatten_children(tag, constraint.left, acc)
       return flatten_children(tag, constraint.right, lc)
     } else {
-      acc.push(real_expr_to_smtlib(constraint))
+      acc.push(real_expr_to_smtlib(constraint, options))
       return acc
     }
   }
@@ -1349,20 +1422,20 @@ export const real_expr_to_smtlib = (expr: RealExpr): S => {
 
   const flatten_left_assoc_subtraction = (expr: RealExpr): S[] => {
     if (expr.tag === 'minus') {
-      return [...flatten_left_assoc_subtraction(expr.left), real_expr_to_smtlib(expr.right)]
+      return [...flatten_left_assoc_subtraction(expr.left), real_expr_to_smtlib(expr.right, options)]
     }
-    return [real_expr_to_smtlib(expr)]
+    return [real_expr_to_smtlib(expr, options)]
   }
 
   const flatten_left_assoc_division = (expr: RealExpr): S[] => {
     if (expr.tag === 'divide') {
-      return [...flatten_left_assoc_division(expr.numerator), real_expr_to_smtlib(expr.denominator)]
+      return [...flatten_left_assoc_division(expr.numerator), real_expr_to_smtlib(expr.denominator, options)]
     }
-    return [real_expr_to_smtlib(expr)]
+    return [real_expr_to_smtlib(expr, options)]
   }
 
   const power_to_smtlib = (base: RealExpr, exponent: RealExpr): S => {
-    const base_s = real_expr_to_smtlib(base)
+    const base_s = real_expr_to_smtlib(base, options)
     const product = (factors: S[]): S => {
       if (factors.length === 0) {
         return '1'
@@ -1373,14 +1446,7 @@ export const real_expr_to_smtlib = (expr: RealExpr): S => {
       }
     }
 
-    const exp = signed_integer_literal_value(exponent)
-
-    if (exp === undefined) {
-      throw new Error('Exponentiation in solver input requires an integer literal exponent.')
-    }
-    if (Math.abs(exp) > MAX_ABS_SOLVER_EXPONENT) {
-      throw new Error(`Exponent magnitude must be at most ${MAX_ABS_SOLVER_EXPONENT}; received ${exp}.`)
-    }
+    const exp = checked_integer_exponent(base, exponent, options.max_power_expansion)
     if (exp < 0) {
       return ['/', '1', product(Array.from({ length: -exp }, () => base_s))]
     }
@@ -1390,9 +1456,9 @@ export const real_expr_to_smtlib = (expr: RealExpr): S => {
   if (expr.tag === 'literal') {
     return literal_to_smtlib(expr)
   } else if (expr.tag === 'variable') {
-    return expr.id
+    return options.variable_id(expr.id)
   } else if (expr.tag === 'negative') {
-    return ['-', real_expr_to_smtlib(expr.expr)]
+    return ['-', real_expr_to_smtlib(expr.expr, options)]
   } else if (expr.tag === 'probability' || expr.tag === 'given_probability') {
     // I should probably use a result type for this but I don't want to 😭.
     throw new Error('Unable to convert a probability or a given_probability to an SMTLIB S-expression!  Did you forget to call translate_*?')
@@ -1409,11 +1475,11 @@ export const real_expr_to_smtlib = (expr: RealExpr): S => {
   } else if (expr.tag === 'plus') {
     return ['+', ...flatten_children(expr.tag, expr.left), ...flatten_children(expr.tag, expr.right)]
   } else if (expr.tag === 'minus') {
-    return ['-', ...flatten_left_assoc_subtraction(expr.left), real_expr_to_smtlib(expr.right)]
+    return ['-', ...flatten_left_assoc_subtraction(expr.left), real_expr_to_smtlib(expr.right, options)]
   } else if (expr.tag === 'multiply') {
     return ['*', ...flatten_children(expr.tag, expr.left), ...flatten_children(expr.tag, expr.right)]
   } else if (expr.tag === 'divide') {
-    return ['/', ...flatten_left_assoc_division(expr.numerator), real_expr_to_smtlib(expr.denominator)]
+    return ['/', ...flatten_left_assoc_division(expr.numerator), real_expr_to_smtlib(expr.denominator, options)]
     // return ['div', ...flatten_children(expr.tag, expr.numerator), real_expr_to_smtlib(expr.denominator)]
   } else {
     throw new Error('real_expr_to_smtlib fallthrough')

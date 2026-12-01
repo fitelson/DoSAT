@@ -1,5 +1,5 @@
-import { parse_constraint, parse_sentence } from './parser'
-import { free_real_variables_in_constraint_or_real_expr, letter_string } from './pr_sat'
+import { parse_sentence, TOO_DEEP_MESSAGE, unchecked_constraint_parser } from './parser'
+import { free_real_variables_in_constraint_or_real_expr, letter_string, MAX_ABS_SOLVER_EXPONENT } from './pr_sat'
 import type { PrSat } from './types'
 
 export interface CausalGraph {
@@ -40,6 +40,40 @@ export const CAUSAL_LIMITS = {
 
 const QUERY_PREFIX = 'CausalQuery'
 const VARIABLE_PATTERN = /^[A-Z](?:[1-9][0-9]*)?$/
+const TOO_DEEP_TO_PARSE = 'Causal expression is too deeply nested to parse; simplify it.'
+
+// A line is parsed after its probability queries have been replaced by
+// CausalQuery placeholders, so the grammar must read those as identifiers. It
+// reads every other word as an identifier too, and any expression as an
+// exponent; causal_real_variable_error and exact_integer_exponent then decide
+// which of them the causal language admits.
+const parse_substituted_constraint = unchecked_constraint_parser(/[A-Za-z]+/)
+
+/**
+ * Words Z3 does not accept as the name of a real constant in the solver input
+ * (and, or, xor, distinct, as, true, false), with the words this compiler has
+ * always refused. Z3 5.4.1 reads every other lower-case word as the user's
+ * variable; causal_decision_lifetime.spec.ts checks both halves of this.
+ */
+export const RESERVED_REAL_VARIABLE_NAMES: readonly string[] = [
+  'true', 'false', 'Real', 'Bool', 'Int', 'let', 'forall', 'exists', 'and', 'or', 'xor', 'distinct', 'as',
+]
+
+/**
+ * A free real variable is a lower-case word. A capital letter outside Pr(...)
+ * is almost always a causal variable missing its Pr(...), and used to be read
+ * silently as an unconstrained real number. Returns the reason a name is
+ * refused, or undefined when it may be used.
+ */
+export const causal_real_variable_error = (id: string): string | undefined => {
+  if (!/^[a-z]+$/.test(id)) {
+    return `'${id}' is not a real variable. Real variables are lower-case words, such as x; a causal variable belongs inside Pr(...).`
+  }
+  if (RESERVED_REAL_VARIABLE_NAMES.includes(id)) {
+    return `'${id}' cannot name a real variable because the solver reserves that word; choose another lower-case word.`
+  }
+  return undefined
+}
 
 /** Reserved identifiers must refer to complete entries, never merged names. */
 export const validate_causal_query_identifiers = (
@@ -64,6 +98,56 @@ export const normalize_causal_variable = (name: string): string => {
     throw new Error(`The index in causal variable "${trimmed}" is too large.`)
   }
   return `${trimmed[0]}${index === 0 ? '' : index}`
+}
+
+/**
+ * The integer value of an exponent, read from its exact spelling. The causal
+ * language admits only integer literal exponents of bounded magnitude. This
+ * is checked when a line is parsed, so a row that cannot be solved is marked
+ * as it is typed, and again by the compiler for documents built directly.
+ */
+export const exact_integer_exponent = (expression: PrSat['RealExpr']): number => {
+  const literal = expression.tag === 'literal' ? expression : expression.tag === 'negative' && expression.expr.tag === 'literal' ? expression.expr : undefined
+  if (literal === undefined) throw new Error('Exponentiation in solver input requires an integer literal exponent.')
+  const sign = expression.tag === 'negative' ? -1 : 1
+  let magnitude: number
+  if (literal.source !== undefined) {
+    // The legacy AST retains exact decimal spelling alongside a JS approximation.
+    // A noninteger such as 1.0000000000000001 can round to the integer 1. Validate
+    // the spelling before the inherited emitter/evaluator uses the numeric field.
+    const match = /^([0-9]+)(?:\.0+)?$/.exec(literal.source)
+    if (match === null) throw new Error('Exponentiation in solver input requires an integer literal exponent.')
+    const exact = BigInt(match[1])
+    if (exact > BigInt(MAX_ABS_SOLVER_EXPONENT)) {
+      const abbreviated = literal.source.length > 80 ? `${literal.source.slice(0, 80)}...` : literal.source
+      throw new Error(`Exponent magnitude must be at most ${MAX_ABS_SOLVER_EXPONENT}; received ${sign < 0 ? '-' : ''}${abbreviated}.`)
+    }
+    magnitude = Number(exact)
+    if (literal.value !== magnitude) throw new Error('Integer exponent source does not agree with its numeric AST value.')
+  } else {
+    if (!Number.isSafeInteger(literal.value)) throw new Error('Exponentiation in solver input requires an integer literal exponent.')
+    magnitude = literal.value
+    if (Math.abs(magnitude) > MAX_ABS_SOLVER_EXPONENT) {
+      throw new Error(`Exponent magnitude must be at most ${MAX_ABS_SOLVER_EXPONENT}; received ${sign * magnitude}.`)
+    }
+  }
+  return sign * magnitude
+}
+
+/** Apply exact_integer_exponent to every power of one parsed constraint. */
+const check_exponents = (constraint: PrSat['Constraint']): void => {
+  const stack: (PrSat['Constraint'] | PrSat['RealExpr'])[] = [constraint]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    switch (node.tag) {
+      case 'literal': case 'variable': case 'state_variable_sum': case 'probability': case 'given_probability': break
+      case 'negative': stack.push(node.expr); break
+      case 'negation': stack.push(node.constraint); break
+      case 'power': exact_integer_exponent(node.exponent); stack.push(node.base); break
+      case 'divide': stack.push(node.numerator, node.denominator); break
+      default: stack.push(node.left, node.right)
+    }
+  }
 }
 
 const strip_comment = (line: string): string => line.split('#', 1)[0].trim()
@@ -203,7 +287,7 @@ const validate_sentence_variables = (graph: CausalGraph, sentence: PrSat['Senten
 
 const parse_causal_sentence = (graph: CausalGraph, source: string, role: string): PrSat['Sentence'] => {
   const result = parse_sentence(source.trim())
-  if (!result[0]) throw new Error(`Invalid ${role}: ${result[1]}`)
+  if (!result[0]) throw new Error(result[1] === TOO_DEEP_MESSAGE ? TOO_DEEP_TO_PARSE : `Invalid ${role}: ${result[1]}`)
   validate_sentence_variables(graph, result[1])
   return result[1]
 }
@@ -333,16 +417,23 @@ export const parse_causal_document = (graphText: string, constraintText: string)
     }
     try {
       const substituted = substitute_probabilities(graph, text, probabilities)
-      const result = parse_constraint(substituted)
-      if (!result[0]) throw new Error(`Invalid constraint: ${result[1]}`)
+      const result = parse_substituted_constraint(substituted)
+      // The inherited parser reports its own stack overflow as a parse error.
+      if (!result[0]) throw new Error(result[1] === TOO_DEEP_MESSAGE ? TOO_DEEP_TO_PARSE : `Invalid constraint: ${result[1]}`)
       const identifiers = free_real_variables_in_constraint_or_real_expr({ tag: 'constraint', constraint: result[1] }, new Set<string>())
       validate_causal_query_identifiers(identifiers, probabilities)
+      for (const id of identifiers) {
+        if (Object.prototype.hasOwnProperty.call(probabilities, id)) continue
+        const refused = causal_real_variable_error(id)
+        if (refused !== undefined) throw new Error(`Invalid constraint: ${refused}`)
+      }
+      check_exponents(result[1])
       constraints.push(result[1])
       source.push(text)
     } catch (error) {
       const recursionOverflow = error instanceof Error &&
         (error instanceof RangeError || error.name === 'InternalError') && /call stack|too much recursion/i.test(error.message)
-      const detail = recursionOverflow ? 'Causal expression is too deeply nested to parse; simplify it.'
+      const detail = recursionOverflow ? TOO_DEEP_TO_PARSE
         : error instanceof Error ? error.message : String(error)
       throw new Error(`Constraint line ${lineIndex + 1}: ${detail}`)
     }

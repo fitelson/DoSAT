@@ -9,7 +9,7 @@ import { CausalModelEvaluator } from './causal_model_evaluator'
 import { create_model_evaluation_panel } from './causal_evaluation_ui'
 import { create_decision_graph_preview } from './causal_graph_preview'
 import { DECISION_EXAMPLES as examples } from './causal_decision_examples'
-import { init_z3 } from './z3_integration'
+import { init_z3, terminate_z3_threads } from './z3_integration'
 import { download } from './download'
 import './style.css'
 import './causal_style.css'
@@ -70,6 +70,7 @@ const status = tel('decision-status', 'div', { role: 'status', 'aria-live': 'pol
 const results = tel('decision-results', 'div', { class: 'model-container' })
 let solver: CausalDecisionSolver | undefined
 let modelEvaluator: CausalModelEvaluator | undefined
+let engine: Awaited<ReturnType<typeof init_z3>> | undefined
 const evaluationPanel = create_model_evaluation_panel(busy => {
   if (!busy && status.textContent === 'Input changed; waiting for model evaluation to settle…') status.textContent = 'Input changed; decide the current problem.'
   refresh()
@@ -168,6 +169,27 @@ sample.addEventListener('change', () => {
   if (sample.value === '') { exampleGuide.hidden = true; return }
   setExample(Number(sample.value))
 })
+// Z3 cannot be used again once it has run out of memory or aborted. Every
+// later run would then fail until the page was reloaded.
+const z3_stopped_working = (message: string): boolean => /abort|out of memory|\boom\b/i.test(message)
+// Loads Z3 when the page opens, and loads a fresh instance after one has
+// stopped working. The solver and the evaluator each keep one Z3 context for
+// the life of an instance, so a fresh instance gets fresh ones. No run is
+// accepted and no model is bound while this is in progress.
+const loadZ3 = (): void => {
+  const previous = engine
+  if (previous) {
+    solver = undefined; modelEvaluator = undefined
+    runtime.textContent = 'Reloading Z3 after a solver failure…'
+    refresh()
+  }
+  void init_z3().then(value => {
+    engine = value; solver = new CausalDecisionSolver(value); modelEvaluator = new CausalModelEvaluator(value)
+    // Stop the failed instance's worker threads. They would otherwise keep its memory for as long as the page stays open.
+    if (previous && previous !== value) terminate_z3_threads(previous)
+    runtime.dataset.z3Version = value.getVersionString(); runtime.textContent = 'Z3 ready.'; refresh()
+  }).catch((error: unknown) => { runtime.textContent = `Z3 failed to load: ${error instanceof Error ? error.message : String(error)}`; refresh() })
+}
 const bindModel = (witness: DecisionWitness): void => {
   if (!modelEvaluator) return
   const evaluator = modelEvaluator, sourceGraph = graph.value
@@ -202,6 +224,7 @@ run.addEventListener('click', () => { void (async () => {
       if (revision === version && !controller.signal.aborted) status.textContent = stage === 'counterexample' ? 'Searching for a countermodel…' : stage === 'witness' ? 'Preparing the exact model…' : 'Checking the constraints…'
     } })
     if (revision === version) show(output)
+    if (output.status === 'error' && z3_stopped_working(output.message)) loadZ3()
   } catch (error) { if (revision === version) status.textContent = controller.signal.aborted ? 'Cancelled — no decision established.' : `Error: ${error instanceof Error ? error.message : String(error)}` }
   finally { active = undefined; running = false; if (revision !== version) status.textContent = 'Input changed; decide the current problem.'; refresh() }
 })() })
@@ -275,10 +298,10 @@ root.append(el('main', { class: 'causal-ui decision-ui' },
       el('div', {}, el('label', {}, mode, ' Time limit: ', seconds, ' seconds'), el('span', { class: 'decision-note' }, 'Off: no overall limit. A deadline ends result acceptance; cancellation and cleanup can take longer.'))),
     validation, status, results, evaluationPanel.element, el('div', { class: 'decision-export' }, saveSmt)),
   el('section', { id: 'decision-help' },
-    help('ⓘ Probability and do syntax', 'One premise per row; blank and # comment rows are ignored. Use Pr(Y | do(X)) or do(~X) for Boolean interventions, do(X, ~Z) for simultaneous interventions, and Pr(Y | do(X), Z) to observe Z after intervention. Numeric forms do(X=1) and do(X=0) are also supported. A rendered preview confirms parsing, not numerical definedness. Empty premises are allowed. Enter splits a premise; Up/Down move between rows; Backspace at its start merges with the previous row. Batch Parse replaces premises only.'),
+    help('ⓘ Probability and do syntax', 'One premise per row; blank and # comment rows are ignored. Use Pr(Y | do(X)) or do(~X) for Boolean interventions, do(X, ~Z) for simultaneous interventions, and Pr(Y | do(X), Z) to observe Z after intervention. Numeric forms do(X=1) and do(X=0) are also supported. A lower-case word such as x is a real variable, and its value is shown with a returned model; a capital letter names a causal variable and belongs inside Pr(...). An exponent must be an integer literal of magnitude at most 1024. A rendered preview confirms parsing, not numerical definedness. Empty premises are allowed. Enter splits a premise; Up/Down move between rows; Backspace at its start merges with the previous row. Batch Parse replaces premises only.'),
     help('ⓘ Decision scope and solver', 'The supplied observed Boolean DAG defines a family of causal models with independent private disturbances and shared mechanisms across interventions. Every stage first tries a QF_NRA strategy with a budget of up to 60 seconds, then complete NLSat if needed. Finite resources may still prevent an answer. UNRESOLVED and cancellation establish no decision. Regular requires positive observational mechanisms; hard interventions may force zeros. Inconsistent premises entail vacuously. The app does not infer latent confounders, search for do-calculus derivations, or infer counterfactual values across worlds. New expressions can be evaluated in a returned model; that is a value in that model, not an entailment claim.')),
 ))
 setExample(0)
 status.textContent = 'Choose a decision problem.'
 refresh()
-void init_z3().then(value => { solver = new CausalDecisionSolver(value); modelEvaluator = new CausalModelEvaluator(value); runtime.dataset.z3Version = value.getVersionString(); runtime.textContent = 'Z3 ready.'; refresh() }).catch((error: unknown) => { runtime.textContent = `Z3 failed to load: ${error instanceof Error ? error.message : String(error)}`; refresh() })
+loadZ3()

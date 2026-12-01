@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'vitest'
 import { d_separation } from './causal_graph'
 import { check_do_step, parse_do_step, type DoRule, type DoStepInput } from './do_calculus'
-import { compile_causal_document } from './causal'
+import { CAUSAL_SOLVER_INPUT, compile_causal_document } from './causal'
 import { parse_causal_document, parse_causal_graph, type CausalGraph, type Intervention } from './causal_syntax'
 import { init_z3, WrappedSolver, type WrappedSolverResult } from './z3_integration'
 
@@ -101,7 +101,7 @@ const rule_three_oracle = (graph: CausalGraph, groups: Groups) => {
 
 const solve = async (graphText: string, constraints: string, regular = false) => {
   const compiled = compile_causal_document(parse_causal_document(graphText, constraints), { regular })
-  const solver = new WrappedSolver(z3, init_z3)
+  const solver = new WrappedSolver(z3, init_z3, CAUSAL_SOLVER_INPUT)
   const result = await solver.solve(compiled.smtlib, 15_000)
   return { compiled, result }
 }

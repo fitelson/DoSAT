@@ -1,4 +1,5 @@
 import type { Context, Model, Tactic, Z3HighLevel } from 'z3-solver'
+import { CAUSAL_SOLVER_INPUT } from './causal'
 import { is_compiled_decision_problem, type CompiledDecisionProblem } from './causal_decision'
 import { div0_conditions_in_constraint_or_real_expr } from './pr_sat'
 import { constraint_to_bool, real_expr_to_arith } from './z3_integration'
@@ -79,12 +80,12 @@ const qfnra_sessions = (z3: Z3HighLevel): DecisionSessionFactory => {
         model ??= solver.model()
         const original = [...compiled.causal.constraints.slice(0, compiled.causal.mechanisms.length * 2), ...compiled.premiseConstraints]
         for (const constraint of original) {
-          const value = await usedContext.simplify(model.eval(constraint_to_bool(usedContext, model, constraint), true))
+          const value = await usedContext.simplify(model.eval(constraint_to_bool(usedContext, model, constraint, CAUSAL_SOLVER_INPUT), true))
           if (!usedContext.isTrue(value)) return false
         }
         if (compiled.task === 'entailment') {
           if (!compiled.conclusionConstraint) return false
-          const value = await usedContext.simplify(model.eval(constraint_to_bool(usedContext, model, compiled.conclusionConstraint), true))
+          const value = await usedContext.simplify(model.eval(constraint_to_bool(usedContext, model, compiled.conclusionConstraint, CAUSAL_SOLVER_INPUT), true))
           return usedContext.isFalse(value)
         }
         return true
@@ -92,10 +93,10 @@ const qfnra_sessions = (z3: Z3HighLevel): DecisionSessionFactory => {
       async evaluateExact(expression) {
         model ??= solver.model()
         for (const guard of div0_conditions_in_constraint_or_real_expr({ tag: 'real_expr', real_expr: expression })) {
-          const value = model.eval(constraint_to_bool(usedContext, model, guard), true)
+          const value = model.eval(constraint_to_bool(usedContext, model, guard, CAUSAL_SOLVER_INPUT), true)
           if (!usedContext.isTrue(value)) return { defined: false }
         }
-        const evaluated = model.eval(real_expr_to_arith(usedContext, model, expression), true)
+        const evaluated = model.eval(real_expr_to_arith(usedContext, model, expression, CAUSAL_SOLVER_INPUT), true)
         return { defined: true, value: (await usedContext.simplify(evaluated)).sexpr() }
       },
       interrupt: () => usedContext.interrupt(),

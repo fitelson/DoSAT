@@ -82,6 +82,8 @@ such as `do(X=1, Z=0)` remain supported. Intervention variables must be declared
 Ordinary `Pr(Y | X)` retains observational conditioning.
 Constraints retain classical PrSAT arithmetic, exact numeric literals, and
 logical combinations. One constraint per line; `#` begins a comment.
+Since 2026-12-01 a free real variable must be a lower-case word such as `x`;
+a capital letter outside `Pr(...)` is a syntax error.
 
 ## Scope and representation
 

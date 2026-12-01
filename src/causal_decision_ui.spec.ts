@@ -3,10 +3,10 @@ import { JSDOM } from 'jsdom'
 import type { CausalDecisionResult, DecisionWitness } from './causal_decision_solver'
 import type { ModelEvaluationResult } from './causal_model_evaluator'
 import { savedDecisionFixture } from '../tests/fixtures/decision_problems'
-const mocks = vi.hoisted(() => ({ init: vi.fn(), decide: vi.fn(), download: vi.fn(), clipboard: vi.fn(), capture: vi.fn(), evaluate: vi.fn() }))
-vi.mock('./z3_integration', () => ({ init_z3: mocks.init }))
-vi.mock('./causal_decision_solver', () => ({ CausalDecisionSolver: class { decide = mocks.decide } }))
-vi.mock('./causal_model_evaluator', () => ({ CausalModelEvaluator: class { capture = mocks.capture; evaluate = mocks.evaluate } }))
+const mocks = vi.hoisted(() => ({ init: vi.fn(), terminate: vi.fn(), solverEngine: vi.fn(), evaluatorEngine: vi.fn(), decide: vi.fn(), download: vi.fn(), clipboard: vi.fn(), capture: vi.fn(), evaluate: vi.fn() }))
+vi.mock('./z3_integration', () => ({ init_z3: mocks.init, terminate_z3_threads: mocks.terminate }))
+vi.mock('./causal_decision_solver', () => ({ CausalDecisionSolver: class { constructor(engine: unknown) { mocks.solverEngine(engine) } decide = mocks.decide } }))
+vi.mock('./causal_model_evaluator', () => ({ CausalModelEvaluator: class { constructor(engine: unknown) { mocks.evaluatorEngine(engine) } capture = mocks.capture; evaluate = mocks.evaluate } }))
 vi.mock('./download', () => ({ download: mocks.download }))
 let dom: JSDOM
 const node = <T extends HTMLElement>(id: string): T => dom.window.document.querySelector(`[data-testid="${id}"]`) as T
@@ -44,14 +44,14 @@ const saved = (overrides: Record<string, unknown> = {}) => JSON.stringify({ vers
 const modelWitness = (exact = '(/ 1 2)'): DecisionWitness => ({
   mechanisms: [{ node: 'A', parents: {}, parameter: 'CausalP1', value: exact }],
   queries: [{ source: 'Pr(A)', defined: true, value: exact }],
-  freeParameters: [{ variable: 'Rate', value: '(/ 1 3)' }],
+  freeParameters: [{ variable: 'rate', value: '(/ 1 3)' }],
   distributions: [{ label: 'Observational', intervention: [], rows: [
     { assignment: { A: false }, value: exact === '(/ 1 4)' ? '(/ 3 4)' : '(/ 1 2)' },
     { assignment: { A: true }, value: exact },
   ] }],
 })
 const returnedModel = async (status: 'sat' | 'not-entailed' = 'sat'): Promise<DecisionWitness> => {
-  load(async () => saved({ task: status === 'sat' ? 'satisfiability' : 'entailment', premises: 'Pr(A)=1/2\nRate=1/3', conclusion: 'Pr(A)=3/4' })); await flush()
+  load(async () => saved({ task: status === 'sat' ? 'satisfiability' : 'entailment', premises: 'Pr(A)=1/2\nrate=1/3', conclusion: 'Pr(A)=3/4' })); await flush()
   const witness = modelWitness()
   mocks.decide.mockResolvedValue({ status, witness })
   node<HTMLButtonElement>('decision-run').click(); await flush()
@@ -432,6 +432,105 @@ describe('decision interface', () => {
     expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
   })
 
+  test('a capital letter outside Pr(...) is an error where it is typed and blocks Run', async () => {
+    change('decision-premise-1', 'Pr(Z) > B')
+    expect(node<HTMLInputElement>('decision-premise-1').getAttribute('aria-invalid')).toBe('true')
+    expect(node('decision-premise-row-1').textContent).toMatch(/Premise 1: Invalid constraint: 'B' is not a real variable/)
+    expect(node('decision-validation').textContent).toContain('Fix Premise 1.')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
+    change('decision-premise-1', 'Pr(Z) > x')
+    expect(node<HTMLInputElement>('decision-premise-1').getAttribute('aria-invalid')).toBe('false')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(false)
+    change('decision-conclusion', 'Pr(Y | do(X)) = X')
+    expect(dom.window.document.getElementById('decision-conclusion-error')?.textContent).toMatch(/^Conclusion:.*'X' is not a real variable/)
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
+    change('decision-conclusion', 'Pr(Y | do(X)) = 1/2')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(false)
+    const before = problemState()
+    load(async () => saved({ premises: 'Pr(A)=1/2\nRate=1/3' })); await flush()
+    expect(node('decision-status').textContent).toMatch(/^Load error: Constraint line 2: Invalid constraint: 'Rate' is not a real variable/)
+    expect(problemState()).toEqual(before)
+    expect(mocks.decide).not.toHaveBeenCalled()
+  })
+
+  test.each(['and', 'or', 'xor', 'distinct', 'as', 'true'])('the solver word %s cannot be used as a real variable and blocks Run', name => {
+    change('decision-premise-1', `Pr(Z) > ${name}`)
+    expect(node('decision-premise-row-1').textContent).toMatch(/cannot name a real variable because the solver reserves that word/)
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
+  })
+
+  test('an exponent that is not an integer literal is an error where it is typed and blocks Run', () => {
+    for (const source of ['Pr(Z)^(1/2) = 1/2', 'Pr(Z)^x = 1/2', 'Pr(Z)^2^3 = 1/2', 'Pr(Z)^1025 = 0']) {
+      change('decision-premise-1', source)
+      expect(node<HTMLInputElement>('decision-premise-1').getAttribute('aria-invalid')).toBe('true')
+      expect(node('decision-premise-row-1').textContent).toMatch(/Premise 1: (Exponentiation in solver input requires an integer literal exponent|Exponent magnitude must be at most 1024)/)
+      expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
+    }
+    change('decision-premise-1', 'Pr(Z)^2 = 1/4')
+    expect(node<HTMLInputElement>('decision-premise-1').getAttribute('aria-invalid')).toBe('false')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(false)
+  })
+
+  test('a solver failure that leaves Z3 unusable loads one fresh Z3 instance for later runs', async () => {
+    const failed = await (mocks.init.mock.results[0].value as Promise<unknown>)
+    expect(mocks.solverEngine).toHaveBeenCalledTimes(1)
+    const fresh = { getVersionString: () => '5.4.1' }
+    const reload = pending<typeof fresh>(); mocks.init.mockReturnValueOnce(reload.promise)
+    mocks.decide.mockResolvedValue({ status: 'error', stage: 'premises', message: 'out of memory' })
+    node<HTMLButtonElement>('decision-run').click(); await flush()
+    expect(node('decision-status').textContent).toBe('Solver error: out of memory')
+    expect(mocks.init).toHaveBeenCalledTimes(2)
+    expect(node('decision-runtime').textContent).toBe('Reloading Z3 after a solver failure…')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
+    node<HTMLButtonElement>('decision-run').click(); await flush()
+    expect(mocks.decide).toHaveBeenCalledTimes(1)
+    expect(mocks.terminate).not.toHaveBeenCalled()
+    reload.resolve(fresh); await flush()
+    expect(mocks.terminate).toHaveBeenCalledTimes(1)
+    expect(mocks.terminate).toHaveBeenCalledWith(failed)
+    expect(mocks.solverEngine).toHaveBeenLastCalledWith(fresh)
+    expect(mocks.evaluatorEngine).toHaveBeenLastCalledWith(fresh)
+    expect(node('decision-runtime').textContent).toBe('Z3 ready.')
+    expect(node('decision-runtime').dataset.z3Version).toBe('5.4.1')
+    expect(node('decision-status').textContent).toBe('Solver error: out of memory')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(false)
+    mocks.decide.mockResolvedValue({ status: 'entailed' })
+    node<HTMLButtonElement>('decision-run').click(); await flush()
+    expect(mocks.decide).toHaveBeenCalledTimes(2)
+    expect(mocks.init).toHaveBeenCalledTimes(2)
+    expect(node('decision-status').textContent).toContain('ENTAILS')
+  })
+
+  test.each(['Aborted(OOM)', 'RuntimeError: abort(). Build with -sASSERTIONS for more info.', 'OOM'])('the Z3 failure %j is recognised', async message => {
+    mocks.decide.mockResolvedValue({ status: 'error', stage: 'counterexample', message })
+    node<HTMLButtonElement>('decision-run').click(); await flush()
+    expect(mocks.init).toHaveBeenCalledTimes(2)
+    expect(node('decision-runtime').textContent).toBe('Z3 ready.')
+    // The same instance came back, so there is no other instance to stop.
+    expect(mocks.terminate).not.toHaveBeenCalled()
+  })
+
+  test('an ordinary solver error, an unresolved run and a cancelled run do not reload Z3', async () => {
+    for (const output of [
+      { status: 'error', stage: 'premises', message: 'The returned model failed validation of the original guarded constraints.' },
+      { status: 'unknown', stage: 'premises', reason: 'The decision time limit was reached.' },
+      { status: 'cancelled', stage: 'premises', reason: 'Decision run cancelled.' },
+    ]) {
+      mocks.decide.mockResolvedValue(output); node<HTMLButtonElement>('decision-run').click(); await flush()
+      expect(node<HTMLButtonElement>('decision-run').disabled).toBe(false)
+    }
+    expect(mocks.init).toHaveBeenCalledTimes(1)
+    expect(mocks.solverEngine).toHaveBeenCalledTimes(1)
+  })
+
+  test('a failed Z3 reload is reported and leaves Run disabled', async () => {
+    mocks.init.mockRejectedValueOnce(new Error('network unavailable'))
+    mocks.decide.mockResolvedValue({ status: 'error', stage: 'premises', message: 'out of memory' })
+    node<HTMLButtonElement>('decision-run').click(); await flush()
+    expect(node('decision-runtime').textContent).toBe('Z3 failed to load: network unavailable')
+    expect(node<HTMLButtonElement>('decision-run').disabled).toBe(true)
+  })
+
   test('graph errors are linked and graph edits revalidate every premise', () => {
     change('decision-graph', 'A -> A')
     expect(node<HTMLTextAreaElement>('decision-graph').getAttribute('aria-invalid')).toBe('true')
@@ -787,7 +886,7 @@ describe('decision interface', () => {
     const originalHTML = node('decision-results').innerHTML
     node<HTMLButtonElement>('decision-save-smt').click()
     const originalExport = mocks.download.mock.calls[0][0]
-    change('model-evaluate-input', 'Rate + Pr(A | do(A))')
+    change('model-evaluate-input', 'rate + Pr(A | do(A))')
     expect(node('model-evaluate-preview').querySelector('math')).toBeNull()
     expect(problemState()).toEqual(originalProblem)
     expect(node('decision-results').firstChild).toBe(originalWitness)

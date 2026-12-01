@@ -2,6 +2,78 @@
 
 > **Note:** This is a local build for deployment to fitelson.org.
 
+## 2026-12-01 — December 2026 code-review fixes
+
+The fixes found by the December 2026 review of classical PrSAT 3.0, brought to
+DoSAT. The causal reduction is unchanged. Of 1,620 inputs compiled before and
+after (every preset and regression fixture in both tasks and regularity modes,
+biconditional chains, nested powers, free variables, over six graphs), 1,076
+compile to byte-identical solver input, variables and guarded constraints and
+88 are refused with the same message. The other 456 are the inputs described
+below: 216 newly refused names and 240 already-refused inputs whose message
+gained its line number or new wording. Solver settings, semantics, limits, the
+exact evaluator and the presets with their expected verdicts are unchanged.
+
+Decision page (production)
+- Real variables must be lower-case words. A capital letter outside `Pr(...)`,
+  as in `Pr(Y | do(X)) > X` or `Pr(Y) > B`, is now a syntax error in its row and
+  disables Run; it used to be read silently as an unconstrained real variable.
+  Names such as `Rate` must be written `rate`, and a saved problem that uses
+  one is refused on Load with the line and the reason.
+- The words Z3 refuses as the name of a real constant (`and`, `or`, `xor`,
+  `distinct`, `as`) are refused when typed. They used to pass validation and
+  fail in the solver. The words the compiler already refused at Run (`true`,
+  `false`, `let`, `forall`, `exists`) are refused when typed as well. Every
+  other lower-case word, including `pi`, `e` and `not`, is the user's variable.
+- An exponent that is not an integer literal of magnitude at most 1024
+  (`x^(1/2)`, `x^y`, `x^2^3`, `x^1025`) is refused when typed, with the
+  compiler's own message. It used to be refused only when Run was clicked. The
+  compiler still checks it.
+- After a solver failure that leaves Z3 unusable (out of memory or an abort),
+  the page loads a fresh Z3 instance with a new solver and evaluator and stops
+  the failed instance's threads. Every later run used to fail until the page
+  was reloaded.
+- Evaluate model reports why a well-formed constraint is refused, not the
+  syntax error of the wrapped form.
+- Help text documents real variables and exponents.
+- Checked and already correct, so not changed: one Z3 context per solver and per
+  evaluator for the whole page session (1,000 model searches, 1,000 entailment
+  checks and 1,000 evaluations in one instance grew Z3's memory from 17.17 MB
+  to 17.45 MB); solver and model handles are released; cancelling interrupts
+  and never reloads Z3; all displayed values are exact; unassigned variables
+  get a value by model completion; Run is enabled from one rule; a run clears
+  the previous model first; Backspace at the start of the first row and Load
+  do not corrupt rows; long or deep input is bounded before parsing; the time
+  limit is reported as such.
+
+Inherited PrSAT modules (retired classical page, kept for reference and tests)
+- Applied the PrSAT 3.0 fix set: one shared Z3 context in `WrappedSolver`, one
+  Z3 reload per cancel with the old threads stopped, recovery from a Z3 abort,
+  Z3's reason on `unknown`, model completion, exact large values and quadratic
+  irrationals, the variables table, undefined-term marking, lower-case real
+  variables with `v_` names in solver input, integer-literal exponents at parse
+  time, capped nested powers, non-doubling biconditional guards, the stack
+  overflow guard, the single Find Model rule, clearing of stale models, and the
+  Backspace, Load From File and evaluator-typing fixes.
+- The causal compiler keeps its own conventions through explicit options
+  (`CAUSAL_SOLVER_INPUT`, `guard_div0_conditions_in_causal_constraint`,
+  `unchecked_constraint_parser`): raw variable names, its own size limits, and
+  the two-conditional biconditional guard. A chain of about sixteen or more
+  `<->` on one line is therefore still refused as too large, as before.
+- The retired causal model finder passes the causal conventions to
+  `WrappedSolver`, so it gains the shared context and reads models correctly.
+
+Tests
+- New `src/causal_decision_lifetime.spec.ts` (page solve path against real Z3:
+  260 decisions and evaluations with two contexts, exact values, unassigned
+  variables, reserved names) and `src/wrapped_solver.spec.ts` (from 3.0). Unit
+  regressions for the name, exponent and Z3-reload behaviour; eight Chromium
+  regressions for the decision page and eight for the retired classical page.
+  Causal specs that used capitalised free variables (`Rate`, `Alpha`) now use
+  lower-case names.
+- Checks: build, lint and 1,451 unit tests pass, with 77 Chromium cases on the
+  decision page and 57 on the retired reference pages.
+
 ## 2026-12-01 — Toolchain refresh
 
 - Refreshed the exact-pinned build and test toolchain: Vite 8.4.0, Vitest 5.1.2,

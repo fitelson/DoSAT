@@ -9,7 +9,7 @@
 import type { CompiledCausalProblem } from './causal'
 import type { ParsedDecisionInput } from './causal_decision'
 import { SmtBudget } from './causal_smt_budget'
-import { guard_div0_conditions_in_constraint, letter_string, recursively_evaluate_sentence } from './pr_sat'
+import { guard_div0_conditions_in_causal_constraint, letter_string, recursively_evaluate_sentence } from './pr_sat'
 import type { S } from './s'
 import type { PrSat } from './types'
 import type { Intervention } from './causal_syntax'
@@ -183,7 +183,7 @@ export const optimize_decision_input = (parsed: ParsedDecisionInput, causal: Com
       default: return { ...c, left: tr(c.left), right: tr(c.right) }
     }
   }
-  const guarded = parsed.document.constraints.map(c => guard_div0_conditions_in_constraint(trc(c)))
+  const guarded = parsed.document.constraints.map(c => guard_div0_conditions_in_causal_constraint(trc(c)))
   const lowering = new Lowering(parsed.regular, opts, causal.variables, limits, exponent)
   const premises = guarded.slice(0, parsed.premiseCount).map(c => lowering.constraint(c))
   const conclusion = parsed.task === 'entailment' ? lowering.constraint(guarded[guarded.length - 1]) : undefined

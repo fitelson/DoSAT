@@ -1,12 +1,19 @@
 import { describe, expect, test } from 'vitest'
-import { assert_parse_constraint, assert_parse_sentence } from './parser'
+import { assert_parse_sentence, unchecked_constraint_parser } from './parser'
 import {
   CAUSAL_LIMITS,
+  causal_real_variable_error,
   normalize_causal_variable,
   parse_causal_document,
   parse_causal_graph,
+  RESERVED_REAL_VARIABLE_NAMES,
   validate_causal_query_identifiers,
 } from './causal_syntax'
+import { assert_result } from './utils'
+
+// Expected ASTs are written with the CausalQuery placeholders, which only the
+// causal layer's own grammar reads as identifiers.
+const assert_parse_constraint = (input: string) => assert_result(unchecked_constraint_parser(/[A-Za-z]+/)(input))
 
 describe('causal graph syntax', () => {
   test('preserves declared order, roots, isolated nodes, and deduplicated parents', () => {
@@ -137,9 +144,9 @@ describe('causal probability syntax', () => {
   })
 
   test('does not misread alphabetic real variables containing probability aliases', () => {
-    const source = 'SomePr + Purple + apple = Pr(Y) + p'
+    const source = 'somepr + purple + apple = Pr(Y) + p'
     const document = parse_causal_document(graph, source)
-    expect(document.constraints[0]).toEqual(assert_parse_constraint('SomePr + Purple + apple = CausalQueryA + p'))
+    expect(document.constraints[0]).toEqual(assert_parse_constraint('somepr + purple + apple = CausalQueryA + p'))
     expect(Object.keys(document.probabilities)).toEqual(['CausalQueryA'])
   })
 
@@ -257,6 +264,36 @@ describe('causal probability syntax', () => {
     ['Pr(X9007199254740993) = 1', /safe integers/],
   ])('rejects probability or constraint %j', (source, error) => {
     expect(() => parse_causal_document(graph, source)).toThrow(error)
+  })
+
+  test.each([
+    'Pr(Y | do(X)) > X',
+    'Pr(Y) > B',
+    'X = 1/2',
+    'Pr(Y) = Rate',
+    'Pr(Y) + xY = 1',
+    'Pr(Y) = AB',
+  ])('a capital letter outside Pr(...) is an error, not a free real variable: %s', (source) => {
+    expect(() => parse_causal_document(graph, source)).toThrow(/Constraint line 1: Invalid constraint: '[A-Za-z]+' is not a real variable\. Real variables are lower-case words/)
+  })
+
+  test('lower-case words remain free real variables', () => {
+    const document = parse_causal_document(graph, 'Pr(Y | do(X)) > x\nrate * Pr(Y) = alpha + pi')
+    expect(document.constraints).toEqual([
+      assert_parse_constraint('CausalQueryA > x'),
+      assert_parse_constraint('rate * CausalQueryB = alpha + pi'),
+    ])
+  })
+
+  test.each(['and', 'or', 'xor', 'distinct', 'as', 'true', 'false', 'let', 'forall', 'exists'])('the solver word %s cannot name a real variable', (name) => {
+    expect(RESERVED_REAL_VARIABLE_NAMES).toContain(name)
+    expect(causal_real_variable_error(name)).toMatch(/the solver reserves that word/)
+    expect(() => parse_causal_document(graph, `Pr(Y) = ${name}`)).toThrow(/Constraint line 1: Invalid constraint: .*cannot name a real variable/)
+  })
+
+  test('the name check accepts exactly the lower-case words that are not reserved', () => {
+    for (const name of ['x', 'rate', 'pi', 'e', 'not', 'ite', 'causalquery']) expect(causal_real_variable_error(name)).toBeUndefined()
+    for (const name of ['X', 'Rate', 'xY', 'x1', 'x_y', '']) expect(causal_real_variable_error(name)).toMatch(/is not a real variable/)
   })
 })
 

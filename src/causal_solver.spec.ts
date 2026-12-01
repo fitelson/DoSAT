@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'vitest'
-import { compile_causal_document } from './causal'
+import { CAUSAL_SOLVER_INPUT, compile_causal_document } from './causal'
 import { parse_causal_document } from './causal_syntax'
 import { init_z3, model_assignment_output_to_string, WrappedSolver, WrappedSolverResult } from './z3_integration'
 
@@ -11,7 +11,7 @@ beforeAll(async () => { z3 = await init_z3() })
 
 const solve = async (graph: string, constraints: string, regular = false, timeoutMs = 15_000) => {
   const compiled = compile_causal_document(parse_causal_document(graph, constraints), { regular })
-  const solver = new WrappedSolver(z3, init_z3)
+  const solver = new WrappedSolver(z3, init_z3, CAUSAL_SOLVER_INPUT)
   const result = await solver.solve(compiled.smtlib, timeoutMs)
   return { compiled, result }
 }

@@ -1,16 +1,16 @@
 import { SmtBudget } from './causal_smt_budget'
-import { CAUSAL_LIMITS, validate_causal_query_identifiers, type CausalDocument, type CausalGraph, type CausalProbability, type Intervention } from './causal_syntax'
+import { CAUSAL_LIMITS, exact_integer_exponent, RESERVED_REAL_VARIABLE_NAMES, validate_causal_query_identifiers, type CausalDocument, type CausalGraph, type CausalProbability, type Intervention } from './causal_syntax'
 import type { PrSat } from './types'
 import {
   constraint_builder,
   constraint_to_smtlib,
   free_real_variables_in_constraint_or_real_expr,
-  guard_div0_conditions_in_constraint,
+  guard_div0_conditions_in_causal_constraint,
   letter_string,
-  MAX_ABS_SOLVER_EXPONENT,
   real_expr_builder,
   recursively_evaluate_sentence,
   TruthTable,
+  type SolverInputOptions,
 } from './pr_sat'
 import { s_to_string, type S } from './s'
 
@@ -25,6 +25,19 @@ const MAX_INPUT_AST_DEPTH = CAUSAL_LIMITS.max_ast_depth
 // The inherited emitter expands integer powers and Boolean equivalences. Bound
 // that expanded output as well as the input, before allocating S-expressions.
 const MAX_EXPANDED_SMT_UNITS = 1_000_000
+
+/**
+ * Solver-input conventions of the causal reduction, unchanged from its audit:
+ * every real variable keeps its own name in SMT-LIB (mechanism parameters such
+ * as p_X_root and the user's free variables), and expansion is bounded by this
+ * compiler's own limits, not by PrSAT's per-power cap. The names Z3 would
+ * reject are refused before they reach it (RESERVED_REAL_VARIABLE_NAMES).
+ * Anything that reads a model of this reduction must use the same conventions.
+ */
+export const CAUSAL_SOLVER_INPUT: SolverInputOptions = {
+  variable_id: id => id,
+  max_power_expansion: Number.POSITIVE_INFINITY,
+}
 
 export type CausalMechanism = {
   node: string
@@ -139,34 +152,6 @@ const combine = (expressions: RealExpr[], operation: (left: RealExpr, right: Rea
   return operation(combine(expressions.slice(0, middle), operation, identity), combine(expressions.slice(middle), operation, identity))
 }
 
-const exact_integer_exponent = (expression: RealExpr): number => {
-  const literal = expression.tag === 'literal' ? expression : expression.tag === 'negative' && expression.expr.tag === 'literal' ? expression.expr : undefined
-  if (literal === undefined) throw new Error('Exponentiation in solver input requires an integer literal exponent.')
-  const sign = expression.tag === 'negative' ? -1 : 1
-  let magnitude: number
-  if (literal.source !== undefined) {
-    // The legacy AST retains exact decimal spelling alongside a JS approximation.
-    // A noninteger such as 1.0000000000000001 can round to the integer 1. Validate
-    // the spelling before the inherited emitter/evaluator uses the numeric field.
-    const match = /^([0-9]+)(?:\.0+)?$/.exec(literal.source)
-    if (match === null) throw new Error('Exponentiation in solver input requires an integer literal exponent.')
-    const exact = BigInt(match[1])
-    if (exact > BigInt(MAX_ABS_SOLVER_EXPONENT)) {
-      const abbreviated = literal.source.length > 80 ? `${literal.source.slice(0, 80)}...` : literal.source
-      throw new Error(`Exponent magnitude must be at most ${MAX_ABS_SOLVER_EXPONENT}; received ${sign < 0 ? '-' : ''}${abbreviated}.`)
-    }
-    magnitude = Number(exact)
-    if (literal.value !== magnitude) throw new Error('Integer exponent source does not agree with its numeric AST value.')
-  } else {
-    if (!Number.isSafeInteger(literal.value)) throw new Error('Exponentiation in solver input requires an integer literal exponent.')
-    magnitude = literal.value
-    if (Math.abs(magnitude) > MAX_ABS_SOLVER_EXPONENT) {
-      throw new Error(`Exponent magnitude must be at most ${MAX_ABS_SOLVER_EXPONENT}; received ${sign * magnitude}.`)
-    }
-  }
-  return sign * magnitude
-}
-
 const check_expanded_size = (constraints: Constraint[]): void => {
   const costs = new WeakMap<object, number>()
   const cost = (ast: Ast): number => {
@@ -209,7 +194,7 @@ export const compile_causal_document = (document: CausalDocument, options: { reg
   // Parsed inputs use ordinary identifiers. Reject malformed API-supplied names
   // before they can become SMT-LIB commands or collide with reserved constants.
   for (const id of free) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(id) || ['true', 'false', 'Real', 'Bool', 'Int', 'let', 'forall', 'exists'].includes(id)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(id) || RESERVED_REAL_VARIABLE_NAMES.includes(id)) {
       throw new Error(`Unsupported free real variable name '${id}'.`)
     }
   }
@@ -314,13 +299,13 @@ export const compile_causal_document = (document: CausalDocument, options: { reg
     : [gte(expression, lit(0)), lte(expression, lit(1))])
   // Guard after full substitution. A global denominator guard would incorrectly
   // rule out a satisfied disjunction whose other branch has undefined probability.
-  const constraints = [...bounds, ...document.constraints.map(constraint => guard_div0_conditions_in_constraint(translate_constraint(constraint)))]
+  const constraints = [...bounds, ...document.constraints.map(constraint => guard_div0_conditions_in_causal_constraint(translate_constraint(constraint)))]
   check_expanded_size(constraints)
   const variables = [...mechanisms.map(mechanism => mechanism.parameter), ...free]
   const lines: S[] = [
     ['set-logic', 'QF_NRA'],
     ...variables.map(id => ['declare-fun', id, [], 'Real'] as S),
-    ...constraints.map(constraint => ['assert', constraint_to_smtlib(constraint)] as S),
+    ...constraints.map(constraint => ['assert', constraint_to_smtlib(constraint, CAUSAL_SOLVER_INPUT)] as S),
   ]
   const budget = options.smt_character_limit === undefined ? undefined : new SmtBudget(options.smt_character_limit, variables)
   if (budget && lines.reduce<number>((total, line) => total + budget.cost(line) + 1, 0) > options.smt_character_limit!) {

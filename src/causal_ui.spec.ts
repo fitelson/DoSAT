@@ -32,6 +32,7 @@ const sat_output = (evaluate: (_expression: unknown) => Promise<ExactResult>): W
   status: 'sat',
   evaluate_exact: evaluate,
   state_assignments: {},
+  variable_assignments: {},
   evaluate: async () => { throw new Error('The causal UI should use exact evaluation.') },
 })
 

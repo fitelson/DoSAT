@@ -26,6 +26,12 @@ Boolean interventions use `do(X)` and `do(~X)` to set X true or false.
 Simultaneous interventions use `do(X, ~Y)`. Numeric forms such as `do(X=1)`
 remain supported. `Pr(Y | do(X), Z)` conditions on Z in the intervened model.
 
+A lower-case word such as `x` is a free real variable, and its exact value is
+shown with a returned model. Capital letters name causal variables and belong
+inside `Pr(...)`; outside it they are a syntax error. `and`, `or`, `xor`,
+`distinct`, `as`, `let`, `forall`, `exists`, `true` and `false` cannot name a
+variable. Exponents must be integer literals of magnitude at most 1024.
+
 The seven presets cover Berkson selection, M-bias, instrument bias amplification,
 treatment–confounder feedback, front-door adjustment, positivity failure and
 Simpson admissions. The admissions case adapts Pearl's Figure 4.9 with explicit

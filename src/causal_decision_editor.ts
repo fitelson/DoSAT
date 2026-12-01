@@ -129,7 +129,7 @@ export const create_decision_editor = (onChange: () => void, mode: 'premises' | 
     error.hidden = true
     const help = el('div', { id: `${id}-help`, class: 'input-instructions decision-row-help' },
       evaluation ? 'Evaluate probabilities, arithmetic, assigned real variables or Boolean constraints in this returned model. Use Pr(Y | do(X)) for interventions. Enter inserts a row; Up/Down move between rows. A preview describes syntax, not numerical definedness.'
-        : 'Use Pr(Y | do(X)), Pr(Y | do(~X)), or Pr(Y | do(X, ~Z), Z). Numeric assignments such as do(X=1) also work. Combine constraints using ~, &, v, ->, and <->. A formula preview shows how the input was parsed; it does not establish that its conditioning probabilities are nonzero.')
+        : 'Use Pr(Y | do(X)), Pr(Y | do(~X)), or Pr(Y | do(X, ~Z), Z). Numeric assignments such as do(X=1) also work. Combine constraints using ~, &, v, ->, and <->. A lower-case word such as x is a real variable; capital letters name causal variables and belong inside Pr(...). A formula preview shows how the input was parsed; it does not establish that its conditioning probabilities are nonzero.')
     help.hidden = true
     const row: Row = { value, input, remove, newline, info, preview, error, help,
       element: el('div', { class: 'single-input decision-row' },

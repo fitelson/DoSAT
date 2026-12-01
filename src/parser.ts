@@ -1,7 +1,7 @@
 import P from 'parsimmon'
 import { BINARY_LEFT, BINARY_RIGHT, make_parser, operators, PREFIX } from "./parsimmon_expr"
 import { clause, default_clause, match_s, S, spv } from "./s"
-import { sentence_builder, real_expr_builder, constraint_builder, possible_constraint_connectives, possible_sentence_connectives } from './pr_sat'
+import { sentence_builder, real_expr_builder, constraint_builder, possible_constraint_connectives, possible_sentence_connectives, signed_integer_literal_value } from './pr_sat'
 import { assert_result, Res } from './utils'
 import { ConstraintOrRealExpr, PrSat, RealExprMap } from './types'
 
@@ -13,7 +13,9 @@ const { val, letter, not, and, or, imp, iff } = sentence_builder
 const { lit, neg, power, multiply, divide, plus, minus, pr, cpr, vbl } = real_expr_builder
 const { eq, neq, lt, lte, gt, gte, cnot, cand, cor, cimp, ciff } = constraint_builder
 
-const finish_real_expr_parse = (s: S): RealExpr => {
+class InvalidExponentError extends Error {}
+
+const finish_real_expr_parse = (s: S, literal_exponents_only: boolean = true): RealExpr => {
   const a = spv('a')
   const b = spv('b')
   return match_s(s, [
@@ -23,25 +25,30 @@ const finish_real_expr_parse = (s: S): RealExpr => {
       (m) => lit(m('a'))),
     clause<{ a: 's' }, RealExpr>({ a: 's' },
       ['Negate', a],
-      (m) => neg(finish_real_expr_parse(m('a')))),
+      (m) => neg(finish_real_expr_parse(m('a'), literal_exponents_only))),
     clause<{ a: 's', b: 's' }, RealExpr>({ a: 's', b: 's' },
       ['Exponentiate', a, b],
       (m) => {
-        const exp = finish_real_expr_parse(m('b'))
-        return power(finish_real_expr_parse(m('a')), exp)
+        const exp = finish_real_expr_parse(m('b'), literal_exponents_only)
+        // The solver expands powers into products, so only integer literal
+        // exponents are meaningful. Reject the rest here, not at solve time.
+        if (literal_exponents_only && signed_integer_literal_value(exp) === undefined) {
+          throw new InvalidExponentError('exponent must be an integer literal')
+        }
+        return power(finish_real_expr_parse(m('a'), literal_exponents_only), exp)
       }) ,
     clause<{ a: 's', b: 's' }, RealExpr>({ a: 's', b: 's' },
       ['Multiply', a, b],
-      (m) => multiply(finish_real_expr_parse(m('a')), finish_real_expr_parse(m('b')))),
+      (m) => multiply(finish_real_expr_parse(m('a'), literal_exponents_only), finish_real_expr_parse(m('b'), literal_exponents_only))),
     clause<{ a: 's', b: 's' }, RealExpr>({ a: 's', b: 's' },
       ['Divide', a, b],
-      (m) => divide(finish_real_expr_parse(m('a')), finish_real_expr_parse(m('b')))),
+      (m) => divide(finish_real_expr_parse(m('a'), literal_exponents_only), finish_real_expr_parse(m('b'), literal_exponents_only))),
     clause<{ a: 's', b: 's' }, RealExpr>({ a: 's', b: 's' },
       ['Add', a, b],
-      (m) => plus(finish_real_expr_parse(m('a')), finish_real_expr_parse(m('b')))),
+      (m) => plus(finish_real_expr_parse(m('a'), literal_exponents_only), finish_real_expr_parse(m('b'), literal_exponents_only))),
     clause<{ a: 's', b: 's' }, RealExpr>({ a: 's', b: 's' },
       ['Subtract', a, b],
-      (m) => minus(finish_real_expr_parse(m('a')), finish_real_expr_parse(m('b')))),
+      (m) => minus(finish_real_expr_parse(m('a'), literal_exponents_only), finish_real_expr_parse(m('b'), literal_exponents_only))),
     default_clause((s) => s('s') as any as RealExpr)
   ])
 }
@@ -92,7 +99,12 @@ const parse_numeric_literal = (source: string): RealExprMap['literal'] => {
   return lit(value, should_keep_source ? normalized : undefined)
 }
 
-const ConstraintLang = P.createLanguage({
+// Real variables are lower-case words. An upper-case letter in a real
+// expression is almost always a sentence letter missing its `Pr(...)`, so it
+// is a syntax error.
+const REAL_VARIABLE_PATTERN = /[a-z]+/
+
+const make_constraint_lang = (identifier_pattern: RegExp, literal_exponents_only: boolean) => P.createLanguage({
   // Logical precedence, from tightest to loosest:
   // negation, conjunction, disjunction, conditional, biconditional.
   // Implication remains right-associative, as do the associative operators.
@@ -135,7 +147,7 @@ const ConstraintLang = P.createLanguage({
     r.ProbabilityLead.then(P.optWhitespace).then(r.Sentence).skip(P.optWhitespace).skip(P.string(')'))
       .map((s) => pr(s)),
     P.regexp(/[0-9]+(\.[0-9]+)?/).map(parse_numeric_literal),
-    P.regexp(/[A-Za-z]+/).map((n) => vbl(n)),
+    P.regexp(identifier_pattern).map((n) => vbl(n)),
     // P.regexp(/[0-9]+/).map((n) => parseInt(n)),
   ),
   PreRealExpr: (r) => make_parser(
@@ -146,7 +158,16 @@ const ConstraintLang = P.createLanguage({
       { type: BINARY_LEFT, ops: operators({ Multiply: '*', Divide: '/' }) },
       { type: BINARY_LEFT, ops: operators({ Add: '+', Subtract: '-' }) },
     ]),
-  RealExpr: (r) => r.PreRealExpr.map(finish_real_expr_parse),
+  RealExpr: (r) => r.PreRealExpr.chain((s) => {
+    try {
+      return P.of(finish_real_expr_parse(s, literal_exponents_only))
+    } catch (e) {
+      if (e instanceof InvalidExponentError) {
+        return P.fail(e.message)
+      }
+      throw e
+    }
+  }),
 
   Sentence: (r) => r.SIff,
   SIff: (r) => right_assoc_binary(r.SImp, stag_to_c_parser('biconditional').result(iff)),
@@ -166,12 +187,32 @@ const ConstraintLang = P.createLanguage({
   Not: (r) => P.seq(stag_to_c_parser('negation'), P.optWhitespace, r.SentenceFactor).map(([_1, _2, s]) => not(s)),
 })
 
+const ConstraintLang = make_constraint_lang(REAL_VARIABLE_PATTERN, true)
+
 const parse_error_to_string = (error: P.Failure): string => {
   return `At column ${error.index.column}\nexpected ${error.expected.join(' ')}`
 }
 
+export const TOO_DEEP_MESSAGE = 'Input is too long or too deeply nested to parse.'
+
+// The parser is recursive, so an extremely long or deeply nested line can
+// exhaust the call stack. Report that as an ordinary parse error.
+const parse_guarding_stack = <T>(parser: P.Parser<T>, input: string): P.Result<T> | undefined => {
+  try {
+    return parser.parse(input)
+  } catch (e) {
+    if (e instanceof RangeError) {
+      return undefined
+    }
+    throw e
+  }
+}
+
 const parser_to_parse_func = <T>(parser: P.Parser<T>) => (input: string): Res<T, string> => {
-  const parsed = parser.parse(input)
+  const parsed = parse_guarding_stack(parser, input)
+  if (parsed === undefined) {
+    return [false, TOO_DEEP_MESSAGE]
+  }
   if (!parsed.status) {
     return [false, parse_error_to_string(parsed)]
   } else {
@@ -187,6 +228,16 @@ export const parse_sentence = parser_to_parse_func<Sentence>(ConstraintLang.Sent
 export const parse_real_expr = parser_to_parse_func<RealExpr>(ConstraintLang.RealExpr)
 export const parse_constraint = parser_to_parse_func<Constraint>(ConstraintLang.Constraint)
 
+// DoSAT only. The causal syntax layer replaces each probability query by a
+// reserved placeholder identifier before it parses a line, and then checks
+// every identifier and every exponent itself, with its own exact rules and
+// messages (see causal_syntax.ts). It therefore needs the same grammar with
+// the identifier pattern it supplies and without the exponent check. PrSAT's
+// own pages use `parse_constraint`.
+export const unchecked_constraint_parser = (identifier_pattern: RegExp): ((input: string) => Res<Constraint, string>) => {
+  return parser_to_parse_func<Constraint>(make_constraint_lang(identifier_pattern, false).Constraint)
+}
+
 export const assert_parse_sentence = parse_func_to_asserted_func(parse_sentence)
 export const assert_parse_real_expr = parse_func_to_asserted_func(parse_real_expr)
 export const assert_parse_constraint = parse_func_to_asserted_func(parse_constraint)
@@ -197,7 +248,10 @@ const ConstraintOrRealExprParser = P.alt(
 )
 
 export const parse_constraint_or_real_expr = (input: string): Res<ConstraintOrRealExpr, string> => {
-  const parsed = ConstraintOrRealExprParser.parse(input)
+  const parsed = parse_guarding_stack(ConstraintOrRealExprParser, input)
+  if (parsed === undefined) {
+    return [false, TOO_DEEP_MESSAGE]
+  }
   if (!parsed.status) {
     return [false, parse_error_to_string(parsed)]
   } else {

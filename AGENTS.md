@@ -212,6 +212,7 @@ Symbols are defined identically in `src/pr_sat.ts` (`possible_constraint_connect
 
 ## Recent Work (2026-01/04)
 
+- **2026-12-01:** Brought the December 2026 PrSAT 3.0 code-review fixes to DoSAT. Decision page: real variables are lower-case words (a capital letter outside `Pr(...)` is a syntax error), Z3-reserved words and non-literal exponents are refused when typed, and a fresh Z3 instance is loaded after an out-of-memory or abort failure. Inherited PrSAT modules carry the 3.0 fix set. The causal reduction is byte-identical; it keeps raw variable names and its own limits through `CAUSAL_SOLVER_INPUT`, `guard_div0_conditions_in_causal_constraint` and `unchecked_constraint_parser`. See CHANGELOG.md.
 - **2026-04-18:** Upgraded `z3-solver` 4.15.4 → 4.16.0 and refreshed bundled WASM assets
 - **2026-04-18:** Documented the two-level connective overloading on the project webpage; fixed in-app help typo where `->`/`→`/`>` was labeled "biconditional"
 - Added Contributors section to README (Koissi Adjorlolo, Codex, Branden Fitelson)

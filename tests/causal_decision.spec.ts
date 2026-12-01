@@ -487,7 +487,7 @@ test('evaluates exact algebraic values and assigned free variables without model
   await page.getByTestId('decision-run').click();await expect(page.getByTestId('decision-status')).toContainText('SAT —')
   await page.getByTestId('model-evaluate-input').fill('Pr(A) + a');await page.getByTestId('model-evaluate-run').click()
   await expect(page.getByTestId('model-evaluate-result')).toContainText('Exact value in this model: 2/3')
-  await page.getByTestId('model-evaluate-input').fill('newRealVariable');await page.getByTestId('model-evaluate-run').click()
+  await page.getByTestId('model-evaluate-input').fill('newrealvariable');await page.getByTestId('model-evaluate-run').click()
   await expect(page.getByTestId('model-evaluate-status')).toContainText('Unassigned free real variable')
   await expect(page.getByTestId('decision-save-smt')).toBeEnabled()
 })
@@ -510,7 +510,7 @@ for (const width of [320, 390, 1280]) test(`batch model checks preserve the witn
   await expect(page.getByTestId('decision-status')).toContainText('SAT —')
   const witness = await page.getByTestId('decision-results').innerHTML()
   const checks = ['Pr(Y | do(X))', 'Pr(Y | do(~X))', 'Pr(Y | do(X)) > Pr(Y | do(~X))',
-    'Pr(Y)=1', 'Pr(Y|X)', '~(Pr(Y|X)>0)', 'unassignedRate', 'Pr(X)=0']
+    'Pr(Y)=1', 'Pr(Y|X)', '~(Pr(Y|X)>0)', 'unassignedrate', 'Pr(X)=0']
   await page.getByTestId('model-evaluate-batch-toggle').click()
   await page.getByTestId('model-evaluate-batch').fill(`# Check this one model\n${checks.join('\n')}\n`)
   await expect(page.getByTestId('model-evaluate-run')).toBeDisabled()
@@ -653,4 +653,149 @@ test('graph input grows for wrapped text, explicit lines, and window resizing', 
   await input.fill('M')
   await expect.poll(() => input.evaluate(e => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1)
   expect(await input.evaluate(e => e.clientHeight)).toBeLessThan(60)
+})
+
+// Regressions from the December 2026 code review, adapted to the decision page.
+
+const emptySatisfiabilityProblem = async (page: import('@playwright/test').Page): Promise<void> => {
+  await open(page); await page.getByTestId('decision-task-satisfiability').check()
+  await page.getByTestId('decision-graph').fill('A'); await page.getByTestId('decision-clear').click()
+}
+
+test('a capital letter outside Pr(...) is a syntax error, not a real variable', async ({ page }) => {
+  await open(page)
+  const first = page.getByTestId('decision-premise-1'), run = page.getByTestId('decision-run')
+  await first.fill('Pr(Z) > B')
+  await expect(first).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByTestId('decision-premise-row-1')).toContainText("'B' is not a real variable")
+  await expect(run).toBeDisabled()
+  // Changing an option does not enable Run for an invalid input.
+  await page.getByTestId('decision-regular').check()
+  await expect(run).toBeDisabled()
+  await page.getByTestId('decision-regular').uncheck()
+  await expect(run).toBeDisabled()
+  await first.fill('Pr(Z) > x')
+  await expect(first).toHaveAttribute('aria-invalid', 'false')
+  await expect(run).toBeEnabled()
+  await page.getByTestId('decision-conclusion').fill('Pr(Y | do(X)) = X')
+  await expect(page.locator('#decision-conclusion-error')).toContainText("'X' is not a real variable")
+  await expect(run).toBeDisabled()
+})
+
+test('an exponent that is not an integer literal is rejected as it is typed', async ({ page }) => {
+  await emptySatisfiabilityProblem(page)
+  const first = page.getByTestId('decision-premise-1'), run = page.getByTestId('decision-run')
+  for (const source of ['Pr(A)^(1/2) = 1/2', 'Pr(A)^x = 1/2', 'Pr(A)^2^3 = 1/2']) {
+    await first.fill(source)
+    await expect(page.getByTestId('decision-premise-row-1')).toContainText('requires an integer literal exponent')
+    await expect(run).toBeDisabled()
+  }
+  await first.fill('Pr(A)^1025 = 0')
+  await expect(page.getByTestId('decision-premise-row-1')).toContainText('Exponent magnitude must be at most 1024')
+  await expect(run).toBeDisabled()
+  await first.fill('Pr(A)^2 = 1/4')
+  await expect(run).toBeEnabled()
+  await run.click()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+})
+
+test('a solver word cannot be used as a real variable', async ({ page }) => {
+  await emptySatisfiabilityProblem(page)
+  const first = page.getByTestId('decision-premise-1'), run = page.getByTestId('decision-run')
+  await first.fill('Pr(A) = and')
+  await expect(page.getByTestId('decision-premise-row-1')).toContainText('cannot name a real variable')
+  await expect(run).toBeDisabled()
+  // Other words that SMT-LIB or Z3 also know are ordinary variables here.
+  await first.fill('pi = 3 & not = 1/2 & Pr(A) = not')
+  await run.click()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+  await expect(page.getByTestId('decision-real-table')).toContainText('pi')
+  await expect(page.getByTestId('decision-query-table')).toContainText('1/2')
+})
+
+test('real variables keep exact values in the model and in Evaluate model', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
+  await emptySatisfiabilityProblem(page)
+  await page.getByTestId('decision-premise-1').fill('x = 12345678901234567891/100000000000000000000 & y^2 = 2 & y > 0')
+  await page.getByTestId('decision-run').click()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+  await expect(page.getByTestId('decision-real-table')).toContainText('12345678901234567891/100000000000000000000')
+  await expect(page.getByTestId('decision-real-table')).toContainText('(root-obj (+ (^ x 2) (- 2)) 2)')
+  await page.getByTestId('model-evaluate-input').fill('y^2 + x'); await page.getByTestId('model-evaluate-run').click()
+  await expect(page.getByTestId('model-evaluate-result')).toContainText('Exact value in this model: 212345678901234567891/100000000000000000000')
+  expect(errors).toEqual([])
+})
+
+test('a variable the solver leaves unassigned has a value and can be evaluated', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
+  await emptySatisfiabilityProblem(page)
+  await page.getByTestId('decision-premise-1').fill('Pr(A) = 1/2 & 0*x = 0')
+  await page.getByTestId('decision-run').click()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+  await expect(page.getByTestId('decision-real-table')).toContainText('x')
+  await page.getByTestId('model-evaluate-input').fill('Pr(A) + x'); await page.getByTestId('model-evaluate-run').click()
+  await expect(page.getByTestId('model-evaluate-result')).toContainText('Exact value in this model: 1/2')
+  await expect(page.getByTestId('model-evaluate-status')).not.toContainText('error')
+  expect(errors).toEqual([])
+})
+
+test('Backspace at the start of the first row leaves every row unchanged', async ({ page }) => {
+  await open(page)
+  const rows = page.locator('.decision-premise-rows input.text')
+  const before = await rows.evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value))
+  expect(before.length).toBe(4)
+  const first = page.getByTestId('decision-premise-1')
+  await first.focus(); await first.press('Home'); await first.press('Backspace')
+  expect(await rows.evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value))).toEqual(before)
+  // At the start of a later row it still joins onto the end of the row above.
+  const second = page.getByTestId('decision-premise-2')
+  await second.focus(); await second.press('Home'); await second.press('Backspace')
+  await expect(rows).toHaveCount(3)
+  await expect(first).toHaveValue(before[0] + before[1])
+})
+
+test('a run that fails, or an edit that makes the input invalid, leaves no earlier model on screen', async ({ page }) => {
+  await emptySatisfiabilityProblem(page)
+  const first = page.getByTestId('decision-premise-1'), run = page.getByTestId('decision-run')
+  await first.fill('Pr(A) = 1/2')
+  await run.click()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+  await expect(page.getByTestId('decision-witness')).toBeVisible()
+  await expect(page.getByTestId('model-evaluation')).toBeVisible()
+  await first.fill('Pr(A) = B')
+  await expect(page.getByTestId('decision-witness')).toHaveCount(0)
+  await expect(page.getByTestId('model-evaluation')).toBeHidden()
+  await expect(page.getByTestId('decision-save-smt')).toBeDisabled()
+  await expect(run).toBeDisabled()
+  // A problem that parses but exceeds the compiler's size limit fails when run.
+  await first.fill('Pr(A) = 1/2')
+  await run.click()
+  await expect(page.getByTestId('decision-status')).toContainText('SAT —', { timeout: 20_000 })
+  await first.fill(Array.from({ length: 30 }, () => 'Pr(A) = 1/2').join(' <-> '))
+  await expect(run).toBeEnabled()
+  await run.click()
+  await expect(page.getByTestId('decision-status')).toContainText('Error:')
+  await expect(page.getByTestId('decision-witness')).toHaveCount(0)
+  await expect(page.getByTestId('model-evaluation')).toBeHidden()
+  await expect(run).toBeEnabled()
+})
+
+test('many decisions in one page session keep working', { tag: '@slow' }, async ({ page }) => {
+  test.setTimeout(5 * 60 * 1000)
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
+  await emptySatisfiabilityProblem(page)
+  await page.getByTestId('decision-premise-1').fill('Pr(A) = 1/2')
+  const run = page.getByTestId('decision-run'), status = page.getByTestId('decision-status')
+  // The solver and the evaluator each keep one Z3 context for the page. A
+  // context per run would exhaust Z3's memory after about 186 runs.
+  for (let i = 0; i < 260; i++) {
+    await page.getByTestId('decision-regular').setChecked(i % 2 === 0)
+    await expect(status).toContainText('Input changed')
+    await run.click()
+    await expect(status).toContainText('SAT —', { timeout: 20_000 })
+  }
+  await page.getByTestId('model-evaluate-input').fill('Pr(A)'); await page.getByTestId('model-evaluate-run').click()
+  await expect(page.getByTestId('model-evaluate-result')).toContainText('Exact value in this model: 1/2')
+  await expect(page.getByTestId('decision-runtime')).toHaveText('Z3 ready.')
+  expect(errors).toEqual([])
 })

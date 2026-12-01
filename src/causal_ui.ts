@@ -1,6 +1,6 @@
 import { el, tel } from './el'
 import { parse_causal_document } from './causal_syntax'
-import { compile_causal_document, type CompiledCausalProblem } from './causal'
+import { CAUSAL_SOLVER_INPUT, compile_causal_document, type CompiledCausalProblem } from './causal'
 import { init_z3, WrappedSolver, type WrappedSolverResult } from './z3_integration'
 import { download } from './download'
 import './style.css'
@@ -234,7 +234,7 @@ void init_z3().then(value => {
       reinitializing = false
       refresh()
     }
-  })
+  }, CAUSAL_SOLVER_INPUT)
   z3Status.textContent = 'Z3 ready.'
   refresh()
 }).catch((error: unknown) => {
