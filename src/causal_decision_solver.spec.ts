@@ -706,4 +706,19 @@ describe('native QF_NRA causal decisions', () => {
     expect(['counterexample', 'witness']).toContain('stage' in result ? result.stage : '')
     expect(await run('Pr(X) = 0\nPr(X) = 1')).toEqual({ status: 'unsat' })
   }, 15_000)
+  test('default fast cap hands off stalled hard polynomial queries to complete nlsat promptly', async () => {
+    const compiled = compile_decision_problem({
+      graph: 'Z1 -> X; Z1 -> Y; Z2 -> X; Z2 -> Y; Z3 -> X; Z3 -> Y; X -> Y',
+      premises: 'Pr(Y | X & Z1) > Pr(Y | ~X & Z1)\nPr(Y | X & ~Z1) > Pr(Y | ~X & ~Z1)\nPr(Y | X & Z2) > Pr(Y | ~X & Z2)\nPr(Y | X) < Pr(Y | ~X)',
+      conclusion: 'Pr(Y | do(X=1)) <= Pr(Y | do(X=0))',
+      regular: true,
+      task: 'entailment',
+    })
+    const engines: DecisionEngine[] = []
+    const start = performance.now()
+    const result = await solver.decide(compiled, { on_engine: engine => engines.push(engine) })
+    expect(result.status).toBe('not-entailed')
+    expect(engines).toEqual(['fast', 'complete'])
+    expect(performance.now() - start).toBeLessThan(20_000)
+  }, 30_000)
 })

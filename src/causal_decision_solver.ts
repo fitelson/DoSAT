@@ -8,7 +8,10 @@ import type { PrSat } from './types'
 type RealExpr = PrSat['RealExpr']
 export type DecisionStage = 'premises' | 'counterexample' | 'witness'
 export type DecisionEngine = 'fast' | 'complete'
-export const DEFAULT_FAST_ATTEMPT_MS = 60_000
+// Short cap on the heuristic QF_NRA attempt before handing off to complete
+// qfnra-nlsat: easy problems settle in < 400 ms, while hard polynomial queries
+// avoid stalling in QF_NRA for a full minute before nlsat runs.
+export const DEFAULT_FAST_ATTEMPT_MS = 2_000
 export type ExactDecisionValue = { defined: true, value: string } | { defined: false }
 
 /** Plain data: no solver, context, model, or evaluator survives in a result. */
